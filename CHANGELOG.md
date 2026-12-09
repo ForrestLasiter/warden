@@ -6,6 +6,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-08
+
+Post-quantum hardening, plus security and reliability fixes.
+
+### Added — post-quantum
+- **Hybrid rule-pack signatures.** `warden rules keygen` now makes an Ed25519 +
+  ML-DSA-65 (NIST FIPS 204) key, and packs signed with it carry both
+  signatures. A hybrid key accepts a pack only if **both** verify, so forging
+  an update needs the classical and the post-quantum scheme broken. The
+  post-quantum half cannot be stripped off, and the two signature formats sign
+  different domain strings.
+- Classical Ed25519 keys and signatures from 0.5–0.6 keep working. The new
+  setting `require_pq_signatures` refuses them.
+- `rules list`, `rules keys`, `rules verify` and `rules install` show each
+  signature's type; `rules trust` warns about a classical key.
+- `warden status` shows whether HTTPS can use the hybrid X25519 + ML-KEM-768
+  key exchange (needs OpenSSL 3.5+); `warden posture` has a "Post-quantum
+  readiness" check.
+- Release binaries are built with Python 3.14, whose Windows and macOS builds
+  bundle OpenSSL 3.5, so online lookups from those binaries use the hybrid
+  post-quantum key exchange (Cloudflare and VirusTotal both accept it).
+- [docs/QUANTUM.md](docs/QUANTUM.md): every use of cryptography in Warden and
+  what a quantum computer would do to it.
+
+### Security
+- Updated `certifi` (2026.11.20) and `setuptools` (84.2.1) in the release lock
+  (a critical and a low advisory).
+- Every quarantine file path built from an entry id goes through one helper
+  that requires a Warden-made id and checks the result stays inside the
+  quarantine folder.
+- The dashboard serves static files only from the fixed list that ships with
+  it; no file path is built from the request.
+
+### Fixed
+- Dashboard: two scans started at the same moment could both get past the
+  limit of two concurrent scans (seen as three on a slow machine). The check
+  and the start now happen atomically.
+- Dashboard: a refused request (wrong origin, missing token) could reach the
+  browser as a dropped connection on Windows instead of a clear error.
+
 ## [0.6.0] - 2026-10-05
 
 An accuracy and compliance release: a real accessibility audit (which found and
@@ -403,7 +443,8 @@ the CLI surface; new exit code `2` means "a file could not be fully scanned."
 - Accessible web dashboard (`warden gui`) — WCAG 2.1 AA, light/dark/system theme.
 - Standalone Windows/Linux/macOS binaries published to GitHub Releases via CI.
 
-[Unreleased]: https://github.com/ForrestLasiter/warden/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/ForrestLasiter/warden/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/ForrestLasiter/warden/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ForrestLasiter/warden/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/ForrestLasiter/warden/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/ForrestLasiter/warden/compare/v0.4.5...v0.5.0

@@ -273,6 +273,7 @@ was covered so far (exit `2`).
 | `quarantine_retention_days` | `0` | Age used by `quarantine purge --expired` |
 | `history_retention_days` | `0` | Delete saved reports older than this, automatically (`0` = keep) |
 | `audit_log` | `true` | Keep the audit trail (`warden audit`) |
+| `require_pq_signatures` | `false` | Accept only post-quantum hybrid rule-pack signatures |
 
 ## How it works
 
@@ -304,6 +305,11 @@ report. The same core powers the CLI, the sweep, the scheduler, and the dashboar
   no shell, and file names are never interpolated into commands.
 - **Local-first.** Nothing leaves your machine unless you opt into online
   reputation (off by default). `--offline` makes that a guarantee.
+- **Ready for quantum computers.** Rule packs are signed with a hybrid of
+  Ed25519 and ML-DSA-65 (NIST FIPS 204): both must verify, so a forged update
+  needs the classical *and* the post-quantum scheme broken. Online lookups use
+  the hybrid ML-KEM TLS key exchange where supported, and everything stored is
+  protected with AES-256 / SHA-256. Details: [docs/QUANTUM.md](docs/QUANTUM.md).
 - **Accountable.** Scans, quarantine actions, setting changes and rule changes
   are written to a hash-chained audit trail with the time and OS user.
   `warden audit verify` detects edits; `warden posture` summarizes the state a
@@ -450,6 +456,7 @@ Windows x64, Linux x64/ARM64 and macOS x64/ARM64) or a Rust toolchain to build i
 | [Privacy](docs/PRIVACY.md) | What is stored, what can be sent, how to erase it |
 | [Verifying a release](docs/VERIFY.md) | Checksums, Sigstore signature, build provenance, SBOM |
 | [Rule packs](docs/RULE_PACKS.md) | Building, signing, installing and rolling back detection content |
+| [Post-quantum readiness](docs/QUANTUM.md) | Every use of cryptography and what a quantum computer would do to it |
 | [Releasing](docs/RELEASING.md) | How a release is cut (for maintainers) |
 | [Security policy](SECURITY.md) | How to report a vulnerability |
 | [Changelog](CHANGELOG.md) | What changed in each version |

@@ -239,8 +239,12 @@ resist that, forward the log to another system or record the head hash there.
 *Threat:* a malicious or downgraded rule pack blinds the scanner; a pack escapes
 its directory; rules are altered after install.
 
-- Packs install only with a valid **Ed25519** signature from a key in the user's
-  trust store (unsigned needs `--allow-unsigned`).
+- Packs install only with a valid signature from a key in the user's trust
+  store (unsigned needs `--allow-unsigned`). New keys are **hybrid Ed25519 +
+  ML-DSA-65**: both signatures must verify, so forging one needs a break of the
+  classical *and* the post-quantum scheme, and the post-quantum half cannot be
+  stripped (see [QUANTUM.md](QUANTUM.md)). Classical Ed25519 keys from 0.5–0.6
+  still verify unless `require_pq_signatures` is on.
 - Versions are monotonic: an older or equal version is refused (replay /
   downgrade) unless explicitly allowed; `rollback` is a deliberate user action.
 - Before activation: manifest hash check of every file, strict member-name
