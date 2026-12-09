@@ -4,8 +4,12 @@ Detection content ages quickly, so it needs an update path that is separate
 from the program - and that path is a juicy target: whoever can feed Warden a
 rule file controls what it calls clean. So rule packs are:
 
-  * **Signed.** A pack is installed only if its detached Ed25519 signature
-    verifies against a public key *you* have added to the trust store.
+  * **Signed - with a post-quantum hybrid.** A pack is installed only if its
+    detached signature verifies against a public key *you* have added to the
+    trust store. New keys are hybrid: Ed25519 **and** ML-DSA-65 (FIPS 204), and
+    BOTH signatures must verify - so a forgery needs to break the classical
+    and the post-quantum scheme. Classical Ed25519-only keys from earlier
+    versions still work unless ``require_pq_signatures`` is set.
     Unsigned packs need an explicit ``--allow-unsigned``.
   * **Versioned, monotonic.** A pack carries an integer version. An older
     version than the active one is refused (a "downgrade to the rules that
@@ -27,8 +31,24 @@ Pack format (a zip, conventionally ``<name>-<version>.wrp``)::
     *.yar / *.yara      YARA rules (any sub-folders)
     malware_hashes.txt  optional SHA-256 denylist
 
-The signature (``<pack>.sig``) is JSON: ``{"algorithm": "ed25519", "key_id",
-"signature"}`` over ``b"warden-rulepack-v1\\n" + <pack bytes>``.
+The signature (``<pack>.sig``) is JSON. Hybrid (current)::
+
+    {"algorithm": "ed25519+ml-dsa-65", "key_id", "signature": <Ed25519, base64>,
+     "ml_dsa_65": <ML-DSA-65, base64>}
+
+both over ``b"warden-rulepack-v2\\n" + <pack bytes>`` (ML-DSA also with the
+context string ``warden-rulepack-v2``). Classical (Warden 0.5-0.6)::
+
+    {"algorithm": "ed25519", "key_id", "signature"}  over  b"warden-rulepack-v1\\n" + pack
+
+A hybrid key never accepts a classical-only signature, so the post-quantum half
+cannot be stripped off; and the two formats sign different domain strings, so a
+signature cannot be moved from one format to the other.
+
+Keys are base64 text. Public: 32 bytes (Ed25519) or 1984 bytes (Ed25519 public
+key followed by the 1952-byte ML-DSA-65 public key). Private: 32 bytes, or 64
+(Ed25519 private key followed by the 32-byte ML-DSA-65 seed). A key id is the
+first 16 hex characters of SHA-256 over the raw public bytes.
 
 There is no hosted "official" feed: Warden never downloads rules on its own.
 You (or your organisation) build, sign and distribute packs; the rules bundled
@@ -67,6 +87,10 @@ try:
         Ed25519PrivateKey,
         Ed25519PublicKey,
     )
+    from cryptography.hazmat.primitives.asymmetric.mldsa import (
+        MLDSA65PrivateKey,
+        MLDSA65PublicKey,
+    )
     _CRYPTO = True
     _CRYPTO_ERROR = ""
 except Exception as _exc:  # pragma: no cover - cryptography is a declared dependency
@@ -76,7 +100,13 @@ except Exception as _exc:  # pragma: no cover - cryptography is a declared depen
     _CRYPTO_ERROR = f"{type(_exc).__name__}: {_exc}"
 
 FORMAT = 1
-_DOMAIN = b"warden-rulepack-v1\n"
+_DOMAIN = b"warden-rulepack-v1\n"          # classical Ed25519 signatures
+_DOMAIN_V2 = b"warden-rulepack-v2\n"       # hybrid Ed25519 + ML-DSA-65 signatures
+_MLDSA_CONTEXT = b"warden-rulepack-v2"
+CLASSICAL = "ed25519"
+HYBRID = "ed25519+ml-dsa-65"
+_ED_PUB, _MLDSA_PUB = 32, 1952
+_ED_PRIV, _MLDSA_SEED = 32, 32
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _KEY_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 _ALLOWED_SUFFIXES = {".yar", ".yara", ".txt", ".md", ".json"}
@@ -98,6 +128,7 @@ class PackInfo:
     installed_at: str
     key_id: str | None
     signer: str | None
+    algorithm: str | None      # "ed25519+ml-dsa-65", "ed25519", or None (unsigned)
     files: int
     description: str
     path: str
@@ -117,15 +148,30 @@ def key_id(public_key: bytes) -> str:
     return hashlib.sha256(public_key).hexdigest()[:16]
 
 
-def generate_keypair() -> tuple[bytes, bytes]:
-    """(private, public) raw 32-byte Ed25519 keys."""
+def key_algorithm(public_key: bytes) -> str:
+    """CLASSICAL or HYBRID, from the length of a raw public key."""
+    if len(public_key) == _ED_PUB:
+        return CLASSICAL
+    if len(public_key) == _ED_PUB + _MLDSA_PUB:
+        return HYBRID
+    raise RulePackError("not a Warden signing key (wrong length)")
+
+
+def _ed_raw(priv: Any) -> tuple[bytes, bytes]:
+    return (priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
+                               serialization.NoEncryption()),
+            priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+
+
+def generate_keypair(*, hybrid: bool = True) -> tuple[bytes, bytes]:
+    """(private, public) raw key bytes. Hybrid by default: Ed25519 + ML-DSA-65.
+    ``hybrid=False`` makes a classical Ed25519 key (kept for tests/interop)."""
     _need_crypto()
-    priv = Ed25519PrivateKey.generate()
-    raw_priv = priv.private_bytes(serialization.Encoding.Raw, serialization.PrivateFormat.Raw,
-                                  serialization.NoEncryption())
-    raw_pub = priv.public_key().public_bytes(serialization.Encoding.Raw,
-                                             serialization.PublicFormat.Raw)
-    return raw_priv, raw_pub
+    ed_priv, ed_pub = _ed_raw(Ed25519PrivateKey.generate())
+    if not hybrid:
+        return ed_priv, ed_pub
+    ml = MLDSA65PrivateKey.generate()
+    return ed_priv + ml.private_bytes_raw(), ed_pub + ml.public_key().public_bytes_raw()
 
 
 def _decode_key(text: str | bytes, what: str) -> bytes:
@@ -135,20 +181,59 @@ def _decode_key(text: str | bytes, what: str) -> bytes:
         raw = base64.b64decode(text.strip(), validate=True)
     except (ValueError, TypeError):
         raise RulePackError(f"{what} is not valid base64") from None
-    if len(raw) != 32:
-        raise RulePackError(f"{what} must be a 32-byte Ed25519 key")
+    valid = ({_ED_PRIV, _ED_PRIV + _MLDSA_SEED} if "private" in what
+             else {_ED_PUB, _ED_PUB + _MLDSA_PUB})
+    if len(raw) not in valid:
+        raise RulePackError(f"{what} is not a Warden signing key (expected an Ed25519 or an "
+                            f"Ed25519 + ML-DSA-65 key)")
     return raw
 
 
 def sign_pack(pack: bytes, private_key: bytes) -> bytes:
-    """Detached signature document (JSON bytes) for a pack."""
+    """Detached signature document (JSON bytes) for a pack. A hybrid private
+    key produces a hybrid signature; a classical one, a classical signature."""
     _need_crypto()
-    priv = Ed25519PrivateKey.from_private_bytes(private_key)
-    pub = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    sig = priv.sign(_DOMAIN + pack)
-    doc = {"algorithm": "ed25519", "key_id": key_id(pub),
-           "signature": base64.b64encode(sig).decode("ascii")}
+    if len(private_key) == _ED_PRIV + _MLDSA_SEED:
+        ed = Ed25519PrivateKey.from_private_bytes(private_key[:_ED_PRIV])
+        ml = MLDSA65PrivateKey.from_seed_bytes(private_key[_ED_PRIV:])
+        public = _ed_raw(ed)[1] + ml.public_key().public_bytes_raw()
+        message = _DOMAIN_V2 + pack
+        doc = {"algorithm": HYBRID, "key_id": key_id(public),
+               "signature": base64.b64encode(ed.sign(message)).decode("ascii"),
+               "ml_dsa_65": base64.b64encode(ml.sign(message, _MLDSA_CONTEXT)).decode("ascii")}
+    elif len(private_key) == _ED_PRIV:
+        ed = Ed25519PrivateKey.from_private_bytes(private_key)
+        doc = {"algorithm": CLASSICAL, "key_id": key_id(_ed_raw(ed)[1]),
+               "signature": base64.b64encode(ed.sign(_DOMAIN + pack)).decode("ascii")}
+    else:
+        raise RulePackError("not a Warden private signing key")
     return json.dumps(doc, indent=2).encode("utf-8")
+
+
+def _verify_with(key: bytes, doc: dict[str, Any], pack: bytes) -> bool:
+    """True only if ``doc`` is a complete, valid signature by ``key``.
+
+    A hybrid key demands a hybrid signature with BOTH halves valid; a classical
+    key accepts only a classical signature. There is no path on which a hybrid
+    key is satisfied by Ed25519 alone.
+    """
+    algorithm = key_algorithm(key)
+    try:
+        ed_sig = base64.b64decode(str(doc["signature"]), validate=True)
+        if algorithm == HYBRID:
+            if doc.get("algorithm") != HYBRID:
+                return False
+            ml_sig = base64.b64decode(str(doc["ml_dsa_65"]), validate=True)
+            message = _DOMAIN_V2 + pack
+            Ed25519PublicKey.from_public_bytes(key[:_ED_PUB]).verify(ed_sig, message)
+            MLDSA65PublicKey.from_public_bytes(key[_ED_PUB:]).verify(ml_sig, message, _MLDSA_CONTEXT)
+            return True
+        if doc.get("algorithm") != CLASSICAL:
+            return False
+        Ed25519PublicKey.from_public_bytes(key).verify(ed_sig, _DOMAIN + pack)
+        return True
+    except (InvalidSignature, ValueError, KeyError, TypeError):
+        return False
 
 
 # -- building ------------------------------------------------------------
@@ -289,13 +374,18 @@ class RulePackManager:
     # -- trust store ------------------------------------------------------
     def trust(self, public_key_b64: str | bytes, label: str = "") -> str:
         raw = _decode_key(public_key_b64, "public key")
+        algorithm = key_algorithm(raw)
+        if algorithm == CLASSICAL and self.config.require_pq_signatures:
+            raise RulePackError("this is a classical (Ed25519-only) key, and require_pq_signatures "
+                                "is on: only post-quantum hybrid keys can be trusted")
         kid = key_id(raw)
         secure_dir(self.keys_dir)
         atomic_write_json(self.keys_dir / f"{kid}.json", {
             "key_id": kid, "public_key": base64.b64encode(raw).decode("ascii"),
+            "algorithm": algorithm,
             "name": "".join(c for c in label if c.isprintable())[:80], "added": now_iso(),
         }, mode=0o600)
-        audit.record("rules.trust", self.config, key_id=kid, name=label)
+        audit.record("rules.trust", self.config, key_id=kid, name=label, algorithm=algorithm)
         return kid
 
     def untrust(self, kid: str) -> None:
@@ -319,7 +409,7 @@ class RulePackManager:
                 continue   # a damaged entry is simply not trusted
             # The id is derived from the key, so a renamed/edited file can't
             # masquerade as a different key.
-            out.append({"key_id": key_id(raw), "public_key": raw,
+            out.append({"key_id": key_id(raw), "public_key": raw, "algorithm": key_algorithm(raw),
                         "name": str(data.get("name", "")), "added": str(data.get("added", ""))})
         return out
 
@@ -328,24 +418,27 @@ class RulePackManager:
         _need_crypto()
         try:
             doc = json.loads(signature_doc.decode("utf-8"))
-            if not isinstance(doc, dict) or doc.get("algorithm") != "ed25519":
+            if not isinstance(doc, dict) or doc.get("algorithm") not in (CLASSICAL, HYBRID):
                 raise ValueError
-            sig = base64.b64decode(str(doc["signature"]), validate=True)
+            base64.b64decode(str(doc["signature"]), validate=True)
         except (ValueError, KeyError, TypeError, UnicodeDecodeError):
             raise RulePackError("signature file is not a valid Warden signature") from None
+        if doc["algorithm"] == CLASSICAL and self.config.require_pq_signatures:
+            raise RulePackError("this pack has only a classical (Ed25519) signature, and "
+                                "require_pq_signatures is on: a post-quantum hybrid signature is required")
         keys = self.trusted_keys()
+        if self.config.require_pq_signatures:
+            keys = [k for k in keys if k["algorithm"] == HYBRID]
         if not keys:
             raise RulePackError("no trusted signing keys - add one with 'warden rules trust <key.pub>'")
         claimed = str(doc.get("key_id", ""))
         # Try the claimed key first, but accept a match from any trusted key.
         for k in sorted(keys, key=lambda k: k["key_id"] != claimed):
-            try:
-                Ed25519PublicKey.from_public_bytes(k["public_key"]).verify(sig, _DOMAIN + pack)
-            except (InvalidSignature, ValueError):
-                continue
-            return k
+            if _verify_with(k["public_key"], doc, pack):
+                return k
         raise RulePackError("signature does not verify against any trusted key "
-                            "(pack was altered, or its signer is not trusted)")
+                            "(pack was altered, its signer is not trusted, or a post-quantum key's "
+                            "signature is incomplete)")
 
     # -- state ------------------------------------------------------------
     def _state(self) -> dict[str, Any]:
@@ -411,6 +504,7 @@ class RulePackManager:
                 "installed_at": now_iso(),
                 "key_id": signer["key_id"] if signer else None,
                 "signer": signer["name"] if signer else None,
+                "algorithm": signer["algorithm"] if signer else None,
                 "sha256": hashlib.sha256(pack).hexdigest(),
             }
             # Keep a bounded number of previous versions for rollback.
@@ -423,6 +517,7 @@ class RulePackManager:
         audit.record("rules.install", self.config, name=name, version=version,
                      previous_version=active if isinstance(active, int) else None,
                      signed=signer is not None, key_id=signer["key_id"] if signer else None,
+                     algorithm=signer["algorithm"] if signer else None,
                      sha256=hashlib.sha256(pack).hexdigest(),
                      allow_unsigned=allow_unsigned, allow_downgrade=allow_downgrade)
         return next(p for p in self.packs() if p.name == name and p.active)
@@ -478,6 +573,7 @@ class RulePackManager:
                     name=name, version=v, active=(v == entry.get("active")),
                     installed_at=str(meta.get("installed_at", "")),
                     key_id=meta.get("key_id"), signer=meta.get("signer"),
+                    algorithm=meta.get("algorithm") or (CLASSICAL if meta.get("key_id") else None),
                     files=len(manifest.get("files", {})) if manifest else 0,
                     description=str(manifest.get("description", "")) if manifest else "",
                     path=str(d)))

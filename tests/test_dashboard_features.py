@@ -88,11 +88,23 @@ def test_security_headers_on_every_kind_of_response(srv):
 
 def test_page_has_no_inline_script_or_style():
     """The strict CSP only holds if the page really has no inline code."""
-    html = (gui.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    import re
-    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html), "inline <script> found"
-    assert "<style" not in html and " style=" not in html
-    assert not re.search(r"\son[a-z]+\s*=", html), "inline event handler found"
+    from html.parser import HTMLParser
+
+    problems: list[str] = []
+
+    class Audit(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            names = {k.lower() for k, _ in attrs}
+            if tag == "script" and "src" not in names:
+                problems.append("inline <script>")
+            if tag == "style":
+                problems.append("<style> element")
+            if "style" in names:
+                problems.append(f"style= on <{tag}>")
+            problems.extend(f"{n}= handler on <{tag}>" for n in names if n.startswith("on"))
+
+    Audit().feed((gui.STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    assert problems == []
     js = (gui.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "eval(" not in js and "new Function" not in js
     assert 'setAttribute("style"' not in js and "style:" not in js
