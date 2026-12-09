@@ -121,6 +121,8 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString('N') + '.exe')
 
 Write-Host "Downloading $asset ($Version)..."
+# The progress bar makes Windows PowerShell 5.1 downloads many times slower.
+$ProgressPreference = 'SilentlyContinue'
 Invoke-WebRequest -Uri "$base/$asset" -OutFile $tmp -UseBasicParsing
 
 # --- verify (fail closed) ---------------------------------------------------
@@ -134,7 +136,10 @@ function Stop-Unverified([string] $msg) {
 }
 $sums = $null
 try {
-    $sums = (Invoke-WebRequest -Uri "$base/SHA256SUMS" -UseBasicParsing).Content
+    $content = (Invoke-WebRequest -Uri "$base/SHA256SUMS" -UseBasicParsing).Content
+    # Windows PowerShell 5.1 returns a byte array (not text) when the server
+    # says application/octet-stream - which GitHub does for release assets.
+    $sums = if ($content -is [byte[]]) { [System.Text.Encoding]::UTF8.GetString($content) } else { [string] $content }
 } catch {
     Stop-Unverified "Could not download SHA256SUMS to verify the binary"
 }

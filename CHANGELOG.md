@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- Windows installer (`install.ps1`): on Windows PowerShell 5.1, the one built
+  into Windows, it refused to install because it read the checksum file as
+  bytes instead of text ("SHA256SUMS does not list warden-windows-x64.exe").
+  It failed safe, but it failed. The download also no longer shows the progress
+  bar, which made it many times slower.
+
 ## [0.7.0] - 2026-12-08
 
 Post-quantum hardening, plus security and reliability fixes.
