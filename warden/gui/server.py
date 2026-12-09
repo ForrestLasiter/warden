@@ -84,24 +84,29 @@ class JobManager:
         self._lock = threading.Lock()
 
     def create(self, kind: str) -> str:
-        job_id = uuid.uuid4().hex[:12]
         with self._lock:
-            self._jobs[job_id] = {
-                "id": job_id, "kind": kind, "status": "running",
-                "count": 0, "threats": 0, "report": None, "error": None,
-                "categories": None, "started": time.time(),
-            }
-            self._cancel[job_id] = threading.Event()
-            self._evict_locked()
-        return job_id
+            return self._create_locked(kind)
 
     def try_create(self, kind: str, limit: int) -> str | None:
-        """Create a job unless ``limit`` are already running (checked and
-        created under one lock, so two requests can't both slip through)."""
+        """Create a job unless ``limit`` are already running. The check and the
+        creation happen under ONE hold of the lock - releasing it in between
+        let two simultaneous requests both pass the check (seen on a slow CI
+        runner: three scans admitted against a limit of two)."""
         with self._lock:
             if sum(1 for j in self._jobs.values() if j["status"] == "running") >= limit:
                 return None
-        return self.create(kind)
+            return self._create_locked(kind)
+
+    def _create_locked(self, kind: str) -> str:
+        job_id = uuid.uuid4().hex[:12]
+        self._jobs[job_id] = {
+            "id": job_id, "kind": kind, "status": "running",
+            "count": 0, "threats": 0, "report": None, "error": None,
+            "categories": None, "started": time.time(),
+        }
+        self._cancel[job_id] = threading.Event()
+        self._evict_locked()
+        return job_id
 
     def _evict_locked(self) -> None:
         # Drop the oldest finished jobs so memory can't grow without bound.
@@ -303,13 +308,26 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             return -1
 
-    def _read_body(self) -> dict:
+    def _take_body(self) -> bytes:
+        """Read the request body (up to the size cap) BEFORE deciding on the
+        request. Replying to a request whose body is still unread makes some
+        stacks (Windows in particular) reset the connection, so the client
+        sees an error instead of our 403/404. Oversized bodies are not read:
+        those get 413 and the connection closes."""
         length = self._content_length()
         if length <= 0 or length > _MAX_BODY:
+            return b""
+        try:
+            return self.rfile.read(length)
+        except OSError:
+            return b""
+
+    def _parse_body(self, raw: bytes) -> dict:
+        if not raw:
             return {}
         try:
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, OSError):
+            data = json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -388,6 +406,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- POST -------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
+        raw = self._take_body()
         if not self._host_ok():
             return self._send_json({"error": "forbidden host"}, 403)
         path = urlparse(self.path).path
@@ -402,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json({"error": "bad content-length"}, 400)
         if length > _MAX_BODY:
             return self._send_json({"error": "request too large"}, 413)
-        body = self._read_body()
+        body = self._parse_body(raw)
 
         if path == "/api/scan":
             target = body.get("path", "")

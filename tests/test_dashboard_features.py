@@ -289,6 +289,34 @@ def test_concurrent_job_cap_is_race_free(srv, tmp_path, monkeypatch):
     assert sorted(results) == [200] * gui._MAX_ACTIVE_JOBS + [429] * (8 - gui._MAX_ACTIVE_JOBS)
 
 
+def test_job_cap_holds_under_contention_without_http():
+    """Deterministic version of the race above: many threads hammer try_create
+    at once (with the scheduler encouraged to switch between the check and the
+    creation). Exactly ``limit`` jobs may be admitted."""
+    import sys
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(20):
+            jobs = gui.JobManager()
+            start = threading.Barrier(16)
+            admitted = []
+
+            def grab():
+                start.wait()
+                admitted.append(jobs.try_create("scan", 2))
+
+            threads = [threading.Thread(target=grab) for _ in range(16)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert sum(1 for j in admitted if j is not None) == 2
+            assert jobs.running_count() == 2
+    finally:
+        sys.setswitchinterval(old)
+
+
 def test_job_report_keeps_only_interesting_results(srv, tmp_path):
     tree = _tree(tmp_path, 25)
     (tree / "invoice.pdf.exe").write_bytes(b"x")
