@@ -29,11 +29,11 @@ WINDOW_SIZE = "1200,860"
 
 def _windows_candidates() -> list[Path]:
     roots = [os.environ.get(v) for v in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
-    rels = [r"Microsoft\Edge\Application\msedge.exe",          # Edge first: always present
-            r"Google\Chrome\Application\chrome.exe",
-            r"Chromium\Application\chrome.exe",
-            r"BraveSoftware\Brave-Browser\Application\brave.exe"]
-    return [Path(root) / rel for rel in rels for root in roots if root]
+    rels = [("Microsoft", "Edge", "Application", "msedge.exe"),     # Edge first: always present
+            ("Google", "Chrome", "Application", "chrome.exe"),
+            ("Chromium", "Application", "chrome.exe"),
+            ("BraveSoftware", "Brave-Browser", "Application", "brave.exe")]
+    return [Path(root, *rel) for rel in rels for root in roots if root]
 
 
 def _macos_candidates() -> list[Path]:
