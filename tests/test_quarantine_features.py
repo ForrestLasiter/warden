@@ -423,3 +423,15 @@ def test_cli_rescan_all_export_import(home, tmp_path, monkeypatch):
     assert res.exit_code == 0 and "Imported" in res.output
     assert runner.invoke(app, ["quarantine", "import", str(out)]).exit_code == 2     # no password
     assert runner.invoke(app, ["quarantine", "export", "0000000000000000", str(tmp_path / "n.wq")]).exit_code == 2
+
+
+def test_entry_paths_are_confined_to_the_quarantine_dir(tmp_path):
+    q = Quarantine(_cfg(tmp_path))
+    good = q._entry_path("0123456789abcdef", "qbin")
+    assert good.parent.resolve() == q.dir.resolve() and good.name == "0123456789abcdef.qbin"
+    for bad_id in ("../../etc/passwd", "0123456789ABCDEF", "0123456789abcdef0", "abc", "",
+                   "0123456789abcde/", None, 12345):
+        with pytest.raises(QuarantineError):
+            q._entry_path(bad_id, "qbin")
+    with pytest.raises(QuarantineError):
+        q._entry_path("0123456789abcdef", "../x")

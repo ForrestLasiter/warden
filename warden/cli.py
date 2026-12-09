@@ -145,6 +145,9 @@ def status():
     console.print(f"[dim]Quarantine:[/] {cfg.quarantine_dir}")
     console.print(f"[dim]User rules:[/] {cfg.rules_user_dir}  (drop .yar files or malware_hashes.txt here)")
     console.print(f"[dim]Network:[/] {_network_summary(cfg)}")
+    from . import pqc
+    tls = pqc.tls_status()
+    console.print(f"[dim]HTTPS key exchange:[/] {_esc(tls['summary'])}")
     for note in scanner.advisories:
         console.print(f"[yellow]note:[/] {_esc(note)}")
     if not scanner.clamav.available():
@@ -889,7 +892,9 @@ def rules_list():
     table.add_column("Files", justify="right")
     table.add_column("Installed")
     for p in packs:
-        signer = f"{p.signer or 'key'} ({p.key_id})" if p.key_id else "[yellow]unsigned[/]"
+        kind = ("post-quantum hybrid" if p.algorithm == "ed25519+ml-dsa-65"
+                else "classical Ed25519") if p.key_id else ""
+        signer = f"{p.signer or 'key'} ({p.key_id}), {kind}" if p.key_id else "[yellow]unsigned[/]"
         table.add_row(_esc(p.name), str(p.version),
                       "[green]active[/]" if p.active else "[dim]kept for rollback[/]",
                       signer if not p.key_id else _esc(signer), str(p.files),
@@ -932,7 +937,8 @@ def rules_install(
     except (RulePackError, net.OfflineError, net.NetworkError, OSError) as exc:
         _rules_fail(exc)
         return
-    signed = f"signed by {info.signer or 'key'} ({info.key_id})" if info.key_id else "UNSIGNED"
+    kind = "post-quantum hybrid" if info.algorithm == "ed25519+ml-dsa-65" else "classical"
+    signed = f"signed by {info.signer or 'key'} ({info.key_id}), {kind}" if info.key_id else "UNSIGNED"
     console.print(f"[green]Installed[/] {_esc(info.name)} v{info.version} "
                   f"({info.files} file(s), {_esc(signed)}).")
     console.print(f"[dim]Roll back with: warden rules rollback {_esc(info.name)}[/]")
@@ -956,8 +962,10 @@ def rules_verify(
     except (RulePackError, net.OfflineError, net.NetworkError, OSError) as exc:
         _rules_fail(exc)
         return
+    kind = ("post-quantum hybrid signature (Ed25519 + ML-DSA-65)" if key["algorithm"] == "ed25519+ml-dsa-65"
+            else "classical Ed25519 signature - not quantum-resistant")
     console.print(f"[green]Valid.[/] {_esc(manifest['name'])} v{manifest['version']}, "
-                  f"{len(files)} file(s), signed by {_esc(key['name'] or 'key')} ({key['key_id']}).")
+                  f"{len(files)} file(s), signed by {_esc(key['name'] or 'key')} ({key['key_id']}): {kind}.")
 
 
 @rules_app.command("rollback")
@@ -999,6 +1007,11 @@ def rules_trust(
         _rules_fail(exc)
         return
     console.print(f"[green]Trusted[/] signing key {kid}" + (f" ({_esc(name)})" if name else "") + ".")
+    from .rulepacks import CLASSICAL, _decode_key, key_algorithm
+    if key_algorithm(_decode_key(text, "public key")) == CLASSICAL:
+        console.print("[yellow]Note:[/] this is a classical Ed25519 key - a future quantum computer "
+                      "could forge its signatures. Ask the publisher for a post-quantum hybrid key "
+                      "('warden rules keygen' makes those).")
 
 
 @rules_app.command("untrust")
@@ -1024,9 +1037,12 @@ def rules_keys():
     table = Table(title="Trusted rule-pack signing keys")
     table.add_column("Key id", style="bold")
     table.add_column("Name")
+    table.add_column("Type")
     table.add_column("Added")
     for k in keys:
-        table.add_row(k["key_id"], _esc(k["name"] or "-"), _esc(k["added"].split("T")[0]))
+        kind = ("post-quantum hybrid" if k["algorithm"] == "ed25519+ml-dsa-65"
+                else "[yellow]classical Ed25519[/]")
+        table.add_row(k["key_id"], _esc(k["name"] or "-"), kind, _esc(k["added"].split("T")[0]))
     console.print(table)
 
 
@@ -1052,7 +1068,7 @@ def rules_keygen(
     except (RulePackError, OSError) as exc:
         _rules_fail(exc)
         return
-    console.print(f"[green]Created[/] key {key_id(pub)}")
+    console.print(f"[green]Created[/] post-quantum hybrid key {key_id(pub)} (Ed25519 + ML-DSA-65)")
     console.print(f"  private: {_esc(key_path)}  [yellow](keep secret - anyone with it can sign packs)[/]")
     console.print(f"  public:  {_esc(pub_path)}  [dim](share; users run: warden rules trust {_esc(pub_path.name)})[/]")
 
@@ -1333,6 +1349,7 @@ _CONFIG_FIELDS = {
     "quarantine_encryption": (bool, "Seal newly quarantined files with AES-256-GCM (key in the OS secret store)."),
     "quarantine_retention_days": (int, "Age in days used by 'quarantine purge --expired' (0 = keep until deleted)."),
     "history_retention_days": (int, "Automatically delete saved reports older than this many days (0 = keep)."),
+    "require_pq_signatures": (bool, "Accept only post-quantum hybrid (Ed25519 + ML-DSA-65) rule-pack signatures."),
     "audit_log": (bool, "Keep the append-only audit trail of actions (see 'warden audit')."),
     "max_scan_bytes": (int, "Max file size (bytes) for deep content scanning."),
 }
@@ -1783,6 +1800,10 @@ def posture_report(cfg: Config) -> dict:
         (f"{len(packs)} active" + (f"; unsigned: {', '.join(unsigned)}" if unsigned else "; all signed")) if packs
         else "none installed (bundled rules and your own rule files are in use)",
         "Prefer packs signed by a key you trust." if unsigned else "")
+
+    from . import pqc
+    pq = pqc.readiness(cfg)
+    add("post_quantum", "Post-quantum readiness", pq["status"], pq["detail"], pq["advice"])
 
     diagnoses, general = Scheduler(cfg).diagnose()
     broken = [d.name for d in diagnoses if not d.ok]

@@ -32,6 +32,7 @@ your auditor decides what satisfies it.
 | **PCI DSS** | No | Helps with part of Requirement 5 and 10; **not sufficient alone** |
 | **GDPR / CCPA** | The project processes no personal data | Notes for users in Section B |
 | **FIPS 140-3** | Only if you require validated cryptography | **Not validated** |
+| **NIST post-quantum (FIPS 203 / 204, IR 8547)** | Voluntarily | Rule-pack signatures use hybrid Ed25519 + ML-DSA-65; HTTPS uses hybrid ML-KEM where the build's OpenSSL allows. Inventory in [QUANTUM.md](QUANTUM.md). **Not** CNSA 2.0 compliant |
 | **EU Cyber Resilience Act** | Not for free, non-commercial open source | Notes in Section A |
 | **AV-TEST / AV-Comparatives / VB100 / AMTSO** | No | **Never tested. Warden makes no detection-rate claims** |
 | **Common Criteria, FedRAMP, CMMC** | No | Not evaluated |

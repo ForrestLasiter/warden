@@ -66,6 +66,7 @@ class Config:
     quarantine_retention_days: int = 0    # 0 = keep until deleted; used by `purge --expired`
     history_retention_days: int = 0       # 0 = keep; otherwise older reports are removed on save
     audit_log: bool = True                # append-only record of actions (see warden/audit.py)
+    require_pq_signatures: bool = False   # accept only post-quantum hybrid rule-pack signatures
     check_signatures: bool = True     # ask the OS for publisher signatures on flagged files
     skip_extensions: set[str] = field(default_factory=lambda: set(SKIP_EXTENSIONS))
 
@@ -127,6 +128,7 @@ class Config:
         cfg.history_retention_days = _clamp_int(
             raw.get("history_retention_days"), cfg.history_retention_days, 0, 36500)
         cfg.audit_log = _as_bool(raw.get("audit_log"), cfg.audit_log)
+        cfg.require_pq_signatures = _as_bool(raw.get("require_pq_signatures"), cfg.require_pq_signatures)
         cfg.check_signatures = _as_bool(raw.get("check_signatures"), cfg.check_signatures)
         cfg.virustotal_api_key = str(raw.get("virustotal_api_key", cfg.virustotal_api_key) or "")
         exts = raw.get("skip_extensions")
@@ -147,6 +149,7 @@ class Config:
             "quarantine_retention_days": self.quarantine_retention_days,
             "history_retention_days": self.history_retention_days,
             "audit_log": self.audit_log,
+            "require_pq_signatures": self.require_pq_signatures,
             "check_signatures": self.check_signatures,
             "skip_extensions": sorted(self.skip_extensions),
         }

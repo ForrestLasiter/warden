@@ -40,6 +40,9 @@ from ..scanner import ScanLimits, Scanner
 from ..sweep import SystemSweep
 
 STATIC_DIR = Path(__file__).parent / "static"
+# The only files the dashboard serves, by name (index.html is served at "/").
+_STATIC_FILES = {p.name: p for p in STATIC_DIR.iterdir() if p.is_file() and p.name != "index.html"} \
+    if STATIC_DIR.is_dir() else {}
 _TOKEN = secrets.token_urlsafe(24)
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
@@ -84,24 +87,29 @@ class JobManager:
         self._lock = threading.Lock()
 
     def create(self, kind: str) -> str:
-        job_id = uuid.uuid4().hex[:12]
         with self._lock:
-            self._jobs[job_id] = {
-                "id": job_id, "kind": kind, "status": "running",
-                "count": 0, "threats": 0, "report": None, "error": None,
-                "categories": None, "started": time.time(),
-            }
-            self._cancel[job_id] = threading.Event()
-            self._evict_locked()
-        return job_id
+            return self._create_locked(kind)
 
     def try_create(self, kind: str, limit: int) -> str | None:
-        """Create a job unless ``limit`` are already running (checked and
-        created under one lock, so two requests can't both slip through)."""
+        """Create a job unless ``limit`` are already running. The check and the
+        creation happen under ONE hold of the lock - releasing it in between
+        let two simultaneous requests both pass the check (seen on a slow CI
+        runner: three scans admitted against a limit of two)."""
         with self._lock:
             if sum(1 for j in self._jobs.values() if j["status"] == "running") >= limit:
                 return None
-        return self.create(kind)
+            return self._create_locked(kind)
+
+    def _create_locked(self, kind: str) -> str:
+        job_id = uuid.uuid4().hex[:12]
+        self._jobs[job_id] = {
+            "id": job_id, "kind": kind, "status": "running",
+            "count": 0, "threats": 0, "report": None, "error": None,
+            "categories": None, "started": time.time(),
+        }
+        self._cancel[job_id] = threading.Event()
+        self._evict_locked()
+        return job_id
 
     def _evict_locked(self) -> None:
         # Drop the oldest finished jobs so memory can't grow without bound.
@@ -303,13 +311,26 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             return -1
 
-    def _read_body(self) -> dict:
+    def _take_body(self) -> bytes:
+        """Read the request body (up to the size cap) BEFORE deciding on the
+        request. Replying to a request whose body is still unread makes some
+        stacks (Windows in particular) reset the connection, so the client
+        sees an error instead of our 403/404. Oversized bodies are not read:
+        those get 413 and the connection closes."""
         length = self._content_length()
         if length <= 0 or length > _MAX_BODY:
+            return b""
+        try:
+            return self.rfile.read(length)
+        except OSError:
+            return b""
+
+    def _parse_body(self, raw: bytes) -> dict:
+        if not raw:
             return {}
         try:
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError, OSError):
+            data = json.loads(raw.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -337,15 +358,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
 
     def _serve_static(self, rel: str) -> None:
-        # Prevent path traversal with a real containment check (not a string
-        # prefix, which would accept a sibling dir like 'static-evil').
-        target = (STATIC_DIR / rel).resolve()
-        inside = target.is_relative_to(STATIC_DIR.resolve())
-        if not inside or not target.is_file():
+        # No path is ever built from the request: the name is looked up in the
+        # fixed list of files that ship in the static folder, so traversal
+        # ("../", absolute paths, encoded separators, symlinks) has nothing to
+        # reach.
+        target = _STATIC_FILES.get(rel)
+        if target is None:
+            return self._send_json({"error": "not found"}, 404)
+        try:
+            body = target.read_bytes()
+        except OSError:
             return self._send_json({"error": "not found"}, 404)
         types = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
                  ".svg": "image/svg+xml", ".png": "image/png"}
-        self._send_bytes(target.read_bytes(), types.get(target.suffix, "application/octet-stream"))
+        self._send_bytes(body, types.get(target.suffix, "application/octet-stream"))
 
     def _api_get(self, path: str) -> None:
         if path == "/api/status":
@@ -388,6 +414,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- POST -------------------------------------------------------------
     def do_POST(self) -> None:  # noqa: N802
+        raw = self._take_body()
         if not self._host_ok():
             return self._send_json({"error": "forbidden host"}, 403)
         path = urlparse(self.path).path
@@ -402,7 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json({"error": "bad content-length"}, 400)
         if length > _MAX_BODY:
             return self._send_json({"error": "request too large"}, 413)
-        body = self._read_body()
+        body = self._parse_body(raw)
 
         if path == "/api/scan":
             target = body.get("path", "")

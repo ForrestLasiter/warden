@@ -88,11 +88,23 @@ def test_security_headers_on_every_kind_of_response(srv):
 
 def test_page_has_no_inline_script_or_style():
     """The strict CSP only holds if the page really has no inline code."""
-    html = (gui.STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    import re
-    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html), "inline <script> found"
-    assert "<style" not in html and " style=" not in html
-    assert not re.search(r"\son[a-z]+\s*=", html), "inline event handler found"
+    from html.parser import HTMLParser
+
+    problems: list[str] = []
+
+    class Audit(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            names = {k.lower() for k, _ in attrs}
+            if tag == "script" and "src" not in names:
+                problems.append("inline <script>")
+            if tag == "style":
+                problems.append("<style> element")
+            if "style" in names:
+                problems.append(f"style= on <{tag}>")
+            problems.extend(f"{n}= handler on <{tag}>" for n in names if n.startswith("on"))
+
+    Audit().feed((gui.STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    assert problems == []
     js = (gui.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     assert "eval(" not in js and "new Function" not in js
     assert 'setAttribute("style"' not in js and "style:" not in js
@@ -289,6 +301,34 @@ def test_concurrent_job_cap_is_race_free(srv, tmp_path, monkeypatch):
     assert sorted(results) == [200] * gui._MAX_ACTIVE_JOBS + [429] * (8 - gui._MAX_ACTIVE_JOBS)
 
 
+def test_job_cap_holds_under_contention_without_http():
+    """Deterministic version of the race above: many threads hammer try_create
+    at once (with the scheduler encouraged to switch between the check and the
+    creation). Exactly ``limit`` jobs may be admitted."""
+    import sys
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(20):
+            jobs = gui.JobManager()
+            start = threading.Barrier(16)
+            admitted = []
+
+            def grab(start=start, admitted=admitted, jobs=jobs):
+                start.wait()
+                admitted.append(jobs.try_create("scan", 2))
+
+            threads = [threading.Thread(target=grab) for _ in range(16)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert sum(1 for j in admitted if j is not None) == 2
+            assert jobs.running_count() == 2
+    finally:
+        sys.setswitchinterval(old)
+
+
 def test_job_report_keeps_only_interesting_results(srv, tmp_path):
     tree = _tree(tmp_path, 25)
     (tree / "invoice.pdf.exe").write_bytes(b"x")
@@ -397,3 +437,11 @@ def test_sweep_job_honours_online_and_offline(srv, monkeypatch):
     job = wait_job(srv, data["job"])
     assert job["status"] == "done" and seen["online"] is True
     assert seen["limits"].max_files == gui._JOB_MAX_FILES
+
+
+def test_static_files_come_from_a_fixed_list(srv):
+    assert call(srv, "GET", "/static/app.js", token=False)[0] == 200
+    assert call(srv, "GET", "/static/style.css", token=False)[0] == 200
+    for evil in ("../server.py", "..%2Fserver.py", "%2e%2e/server.py", "/etc/passwd", "C:/Windows/win.ini",
+                 "sub/../app.js", "index.html", "", "app.js/", "APP.JS"):
+        assert call(srv, "GET", "/static/" + evil, token=False)[0] == 404, evil

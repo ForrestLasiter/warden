@@ -59,7 +59,7 @@ packs your users will accept. If it leaks, publish a new key and have users
 
 | Check | When | On failure |
 | --- | --- | --- |
-| Ed25519 signature against your trust store | install, verify | refused (`--allow-unsigned` overrides for packs with **no** signature only; a *bad* signature is always refused) |
+| Signature against your trust store: hybrid Ed25519 + ML-DSA-65 (both must verify), or classical Ed25519 for older keys | install, verify | refused (`--allow-unsigned` overrides for packs with **no** signature only; a *bad* signature is always refused) |
 | Version is newer than the active one | install | refused (`--allow-downgrade` overrides) |
 | Every file matches the SHA-256 in the manifest; no extra or missing files | install, verify | refused |
 | File names stay inside the pack; only `.yar` `.yara` `.txt` `.md` `.json` | install, verify | refused |
@@ -94,15 +94,34 @@ malware_hashes.txt        (optional: one SHA-256 per line, "hash  label")
 
 `name` is 1–64 characters of `a-z 0-9 - _`; `version` is a positive integer.
 
-The detached signature (`<pack>.sig`) is JSON:
+The detached signature (`<pack>.sig`) is JSON. Keys made by `warden rules
+keygen` (0.7.0 and later) are **post-quantum hybrid** keys and sign like this:
+
+```json
+{ "algorithm": "ed25519+ml-dsa-65", "key_id": "3fa1c09d7b2e4a10",
+  "signature": "<Ed25519, base64>", "ml_dsa_65": "<ML-DSA-65, base64>" }
+```
+
+Both signatures are over the bytes `"warden-rulepack-v2\n"` followed by the pack
+file; ML-DSA-65 (FIPS 204) also uses the context string `warden-rulepack-v2`.
+**Both must verify.** A hybrid key never accepts a signature without the
+ML-DSA half.
+
+Classical keys from Warden 0.5–0.6 produce, and are still accepted with:
 
 ```json
 { "algorithm": "ed25519", "key_id": "3fa1c09d7b2e4a10", "signature": "<base64>" }
 ```
 
-computed over the bytes `"warden-rulepack-v1\n"` followed by the pack file. The
-key id is the first 16 hex characters of the SHA-256 of the raw public key. Keys
-are raw 32-byte Ed25519 keys, base64-encoded.
+over `"warden-rulepack-v1\n"` followed by the pack file, unless
+`warden config set require_pq_signatures true` is on, which refuses classical
+signatures and keys. `warden rules keys` shows each trusted key's type.
+
+Keys are base64 text. Public: 32 bytes (Ed25519), or 1,984 bytes for a hybrid
+key (the Ed25519 public key followed by the 1,952-byte ML-DSA-65 public key).
+Private: 32 bytes, or 64 for a hybrid key (the Ed25519 private key followed by
+the 32-byte ML-DSA-65 seed). The key id is the first 16 hex characters of the
+SHA-256 of the raw public bytes. Why hybrid: [QUANTUM.md](QUANTUM.md).
 
 Rule severity comes from each rule's `severity` metadata (`"low"` … `"critical"`;
 default medium).

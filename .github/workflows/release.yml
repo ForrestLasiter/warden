@@ -45,7 +45,9 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: "3.12"
+          # 3.14: its Windows and macOS builds ship OpenSSL 3.5, whose TLS
+          # offers the hybrid post-quantum key exchange (X25519MLKEM768).
+          python-version: "3.14"
 
       - name: Install pinned build dependencies
         shell: bash
@@ -85,6 +87,14 @@ jobs:
           # the build host's OpenSSL files.)
           OPENSSL_MODULES="$tmp/no-such-dir" "$BIN" rules keygen smoke --out "$tmp"
           test -s "$tmp/smoke.pub"
+          # Post-quantum: build, sign, trust and verify a pack with the hybrid
+          # Ed25519 + ML-DSA-65 key just made.
+          mkdir "$tmp/src"
+          echo 'rule Smoke { condition: false }' > "$tmp/src/smoke.yar"
+          OPENSSL_MODULES="$tmp/no-such-dir" "$BIN" rules build "$tmp/src" --name smoke --version 1 --key "$tmp/smoke.key" --out "$tmp/smoke-1.wrp"
+          "$BIN" rules trust "$tmp/smoke.pub" --name Smoke
+          OPENSSL_MODULES="$tmp/no-such-dir" "$BIN" rules verify "$tmp/smoke-1.wrp" | tee "$tmp/verify.txt"
+          grep -q "ML-DSA-65" "$tmp/verify.txt"
           # Executable parsing + signature lookup work on the binary itself.
           "$BIN" inspect "$BIN" --json > /dev/null
           # A clean file scans clean (exit 0) through every engine.
