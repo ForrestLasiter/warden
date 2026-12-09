@@ -302,7 +302,7 @@ def test_job_cap_holds_under_contention_without_http():
             start = threading.Barrier(16)
             admitted = []
 
-            def grab():
+            def grab(start=start, admitted=admitted, jobs=jobs):
                 start.wait()
                 admitted.append(jobs.try_create("scan", 2))
 
@@ -425,3 +425,11 @@ def test_sweep_job_honours_online_and_offline(srv, monkeypatch):
     job = wait_job(srv, data["job"])
     assert job["status"] == "done" and seen["online"] is True
     assert seen["limits"].max_files == gui._JOB_MAX_FILES
+
+
+def test_static_files_come_from_a_fixed_list(srv):
+    assert call(srv, "GET", "/static/app.js", token=False)[0] == 200
+    assert call(srv, "GET", "/static/style.css", token=False)[0] == 200
+    for evil in ("../server.py", "..%2Fserver.py", "%2e%2e/server.py", "/etc/passwd", "C:/Windows/win.ini",
+                 "sub/../app.js", "index.html", "", "app.js/", "APP.JS"):
+        assert call(srv, "GET", "/static/" + evil, token=False)[0] == 404, evil

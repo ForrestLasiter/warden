@@ -62,7 +62,8 @@ _CHUNK = 1024 * 1024
 _ENC_MAGIC = b"WQE1"            # sealed blob: magic | 16-byte salt | chunks
 _BUNDLE_MAGIC = b"WQX1"         # password-wrapped export: magic | 16-byte salt | chunks
 _TAG = 16
-_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+_ID_RE = re.compile(r"[0-9a-f]{16}")
+_SUFFIXES = frozenset({"qbin", "qenc", "json"})
 _KEY_NAME = "quarantine_key"
 MAX_RESCAN_BYTES = 256 * 1024 * 1024
 MAX_IMPORT_BYTES = 8 * 1024 * 1024 * 1024
@@ -165,16 +166,30 @@ class Quarantine:
             raise QuarantineError(f"no quarantine entry with id {entry_id}")
         return match
 
+    def _entry_path(self, entry_id: str, suffix: str) -> Path:
+        """The file ``<id>.<suffix>`` inside the quarantine directory.
+
+        An id arrives from the CLI or the dashboard, so it is untrusted: it must
+        be exactly one of our own ids (16 hex characters), and the joined path
+        is normalised and checked to still be inside the quarantine directory
+        before it is used. Either check alone would do; both is belt and braces.
+        """
+        if not isinstance(entry_id, str) or not _ID_RE.fullmatch(entry_id):
+            raise QuarantineError(f"no quarantine entry with id {entry_id}")
+        if suffix not in _SUFFIXES:
+            raise QuarantineError(f"unknown quarantine file type {suffix!r}")
+        base = os.path.normpath(os.path.abspath(self.dir))
+        candidate = os.path.normpath(os.path.join(base, f"{entry_id}.{suffix}"))
+        if not candidate.startswith(base + os.sep):
+            raise QuarantineError(f"no quarantine entry with id {entry_id}")
+        return Path(candidate)
+
     def _blob(self, entry_id: str) -> tuple[Path, bool]:
         """(path, is_encrypted) of an entry's stored bytes."""
-        # The id becomes part of a file name: only our own id shape is allowed,
-        # so a crafted id can never reach outside the quarantine directory.
-        if not _ID_RE.match(str(entry_id)):
-            raise QuarantineError(f"no quarantine entry with id {entry_id}")
-        enc = self.dir / f"{entry_id}.qenc"
+        enc = self._entry_path(entry_id, "qenc")
         if enc.exists():
             return enc, True
-        plain = self.dir / f"{entry_id}.qbin"
+        plain = self._entry_path(entry_id, "qbin")
         if plain.exists():
             return plain, False
         raise QuarantineError(f"quarantined data missing for {entry_id}")
@@ -214,8 +229,8 @@ class Quarantine:
 
         entry_id = uuid.uuid4().hex[:16]
         encrypt = bool(self.config.quarantine_encryption)
-        blob_path = self.dir / f"{entry_id}.{'qenc' if encrypt else 'qbin'}"
-        sidecar = self.dir / f"{entry_id}.json"
+        blob_path = self._entry_path(entry_id, "qenc" if encrypt else "qbin")
+        sidecar = self._entry_path(entry_id, "json")
 
         # 1. Copy+neutralize AND hash in a SINGLE read, then verify the copied
         #    bytes are exactly the bytes that were scanned. This closes the
@@ -317,7 +332,7 @@ class Quarantine:
             match["restored"] = True
             match["restored_at"] = now_iso()
             try:
-                atomic_write_json(self.dir / f"{entry_id}.json", match, mode=0o600)
+                atomic_write_json(self._entry_path(entry_id, "json"), match, mode=0o600)
             except OSError:
                 pass
             self._save_index(index)
@@ -337,10 +352,10 @@ class Quarantine:
         self._audit("quarantine.delete", gone)
 
     def _unlink_files(self, entry_id: str) -> None:
-        if not _ID_RE.match(str(entry_id)):
+        if not isinstance(entry_id, str) or not _ID_RE.fullmatch(entry_id):
             return      # never build a path from an id we didn't mint
         for suffix in ("qbin", "qenc", "json"):
-            (self.dir / f"{entry_id}.{suffix}").unlink(missing_ok=True)
+            self._entry_path(entry_id, suffix).unlink(missing_ok=True)
 
     # -- rescan -----------------------------------------------------------
     def read_bytes(self, entry_id: str, *, max_bytes: int = MAX_RESCAN_BYTES) -> bytes:
@@ -386,7 +401,7 @@ class Quarantine:
             entry = self._find(index, entry_id)
             entry["last_rescan"] = summary
             try:
-                atomic_write_json(self.dir / f"{entry_id}.json", entry, mode=0o600)
+                atomic_write_json(self._entry_path(entry_id, "json"), entry, mode=0o600)
             except OSError:
                 pass
             self._save_index(index)
@@ -532,7 +547,7 @@ class Quarantine:
 
                 entry_id = uuid.uuid4().hex[:16]
                 encrypt = bool(self.config.quarantine_encryption)
-                blob_path = self.dir / f"{entry_id}.{'qenc' if encrypt else 'qbin'}"
+                blob_path = self._entry_path(entry_id, "qenc" if encrypt else "qbin")
                 staged = workdir / "payload"
                 digest = hashlib.sha256()
                 written = 0

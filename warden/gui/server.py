@@ -40,6 +40,9 @@ from ..scanner import ScanLimits, Scanner
 from ..sweep import SystemSweep
 
 STATIC_DIR = Path(__file__).parent / "static"
+# The only files the dashboard serves, by name (index.html is served at "/").
+_STATIC_FILES = {p.name: p for p in STATIC_DIR.iterdir() if p.is_file() and p.name != "index.html"} \
+    if STATIC_DIR.is_dir() else {}
 _TOKEN = secrets.token_urlsafe(24)
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
@@ -355,15 +358,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send_bytes(html.encode("utf-8"), "text/html; charset=utf-8")
 
     def _serve_static(self, rel: str) -> None:
-        # Prevent path traversal with a real containment check (not a string
-        # prefix, which would accept a sibling dir like 'static-evil').
-        target = (STATIC_DIR / rel).resolve()
-        inside = target.is_relative_to(STATIC_DIR.resolve())
-        if not inside or not target.is_file():
+        # No path is ever built from the request: the name is looked up in the
+        # fixed list of files that ship in the static folder, so traversal
+        # ("../", absolute paths, encoded separators, symlinks) has nothing to
+        # reach.
+        target = _STATIC_FILES.get(rel)
+        if target is None:
+            return self._send_json({"error": "not found"}, 404)
+        try:
+            body = target.read_bytes()
+        except OSError:
             return self._send_json({"error": "not found"}, 404)
         types = {".css": "text/css; charset=utf-8", ".js": "application/javascript; charset=utf-8",
                  ".svg": "image/svg+xml", ".png": "image/png"}
-        self._send_bytes(target.read_bytes(), types.get(target.suffix, "application/octet-stream"))
+        self._send_bytes(body, types.get(target.suffix, "application/octet-stream"))
 
     def _api_get(self, path: str) -> None:
         if path == "/api/status":
