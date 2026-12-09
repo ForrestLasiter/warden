@@ -46,8 +46,8 @@ enforced for real. The rulesets live under *Settings → Rules → Rulesets*.
 
 ```bash
 git switch main && git pull
-git tag -a v0.7.0 -m "Warden 0.7.0"
-git push origin v0.7.0
+git tag -a v0.8.0 -m "Warden 0.8.0"
+git push origin v0.8.0
 ```
 
 Release tags (`v*`) are protected by a repository ruleset: they cannot be moved
@@ -93,8 +93,8 @@ is attested for every binary. All third-party Actions are pinned to commit SHAs.
 
 1. Verify the release as a user would:
    ```bash
-   gh release download v0.7.0 --dir /tmp/warden-0.7.0
-   scripts/verify-release.sh /tmp/warden-0.7.0
+   gh release download v0.8.0 --dir /tmp/warden-0.8.0
+   scripts/verify-release.sh /tmp/warden-0.8.0
    ```
    (see [VERIFY.md](VERIFY.md) for what it checks).
 2. Run each installer on a clean machine/VM if the installer changed:

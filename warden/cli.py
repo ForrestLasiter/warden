@@ -839,11 +839,13 @@ def lookup(
 def gui(
     port: int = typer.Option(8787, "--port", help="Port to serve on (localhost only)."),
     no_open: bool = typer.Option(False, "--no-open", help="Don't auto-open a browser."),
+    browser_tab: bool = typer.Option(False, "--browser-tab",
+                                     help="Open in a normal browser tab instead of Warden's own window."),
 ):
-    """Launch the local web dashboard (scan, sweep, history, quarantine)."""
+    """Launch the dashboard (scan, sweep, history, quarantine) in its own window."""
     from .gui import serve
     try:
-        serve(port=port, open_browser=not no_open)
+        serve(port=port, open_browser=not no_open, app_window=not browser_tab)
     except OSError as exc:
         console.print(f"[red]Could not start dashboard on port {port}:[/] {exc}")
         raise typer.Exit(1)

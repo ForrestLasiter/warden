@@ -69,8 +69,10 @@ curl -fsSL https://raw.githubusercontent.com/ForrestLasiter/warden/main/scripts/
 
 **Not comfortable with the command line?** Use the one-line installer above — it
 puts a **"Warden" icon on your Desktop** (and Start Menu / applications menu).
-Double-click it to open the dashboard in your browser; no terminal needed. When
-you're finished, click **Quit Warden** in the page.
+Double-click it and Warden opens **in its own window**, like any other program;
+no terminal needed. Close the window (or click **Quit Warden**) when you're
+finished. On Windows it is also listed in **Settings → Apps → Installed apps**,
+with a working **Uninstall** button.
 
 The installers verify the download against the release's `SHA256SUMS` and **stop
 if it can't be verified**. Run one again at any time to **upgrade**; the previous
@@ -169,6 +171,13 @@ reported incomplete rather than clean.
 `warden gui` opens a local dashboard for scans, sweeps, history, and quarantine —
 with live progress, a **Cancel** button, and one-click isolation. No Electron, no
 dependencies beyond the Python standard library.
+
+It opens in **its own app window** — no address bar or tabs, its own taskbar
+icon — using a Chromium-based browser that is already installed (Microsoft Edge
+on every Windows 10/11 PC; Edge, Chrome, Chromium or Brave on Linux and macOS).
+**Closing that window quits Warden.** If no such browser is found, or with
+`warden gui --browser-tab`, it opens as a normal tab of your default browser
+instead and keeps running until you click **Quit Warden**.
 
 **Accessible.** The dashboard conforms to **WCAG 2.1 AA** — the standard behind
 the ADA, Section 508 and EN 301 549 — in both its light and dark themes: full
