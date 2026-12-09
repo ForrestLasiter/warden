@@ -67,8 +67,9 @@ harvest-now-decrypt-later.
 | Build | OpenSSL | HTTPS key exchange |
 | --- | --- | --- |
 | Windows release binary | 3.5 (bundled) | Hybrid post-quantum |
-| macOS release binaries | 3.5 (bundled) | Hybrid post-quantum |
-| Linux release binaries | the build system's (3.0) | Classical X25519 |
+| macOS release binaries (Apple Silicon and Intel) | 3.5 (bundled) | Hybrid post-quantum |
+| Linux x64 release binary | 3.5 (bundled from the build system) | Hybrid post-quantum |
+| Linux arm64 release binary | 3.0 (the arm64 build system's) | Classical X25519 — will follow when that build system moves to OpenSSL 3.5 |
 | `pip install` | whatever your Python uses | `warden status` tells you |
 
 Python does not report which key exchange a given connection used, so

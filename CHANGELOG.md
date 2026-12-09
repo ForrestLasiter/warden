@@ -24,9 +24,10 @@ Post-quantum hardening, plus security and reliability fixes.
 - `warden status` shows whether HTTPS can use the hybrid X25519 + ML-KEM-768
   key exchange (needs OpenSSL 3.5+); `warden posture` has a "Post-quantum
   readiness" check.
-- Release binaries are built with Python 3.14, whose Windows and macOS builds
-  bundle OpenSSL 3.5, so online lookups from those binaries use the hybrid
-  post-quantum key exchange (Cloudflare and VirusTotal both accept it).
+- Release binaries are built with Python 3.14 and bundle OpenSSL 3.5 on
+  Windows, macOS and Linux x64, so online lookups from those binaries use the
+  hybrid post-quantum key exchange (Cloudflare and VirusTotal both accept it).
+  The Linux arm64 binary still has OpenSSL 3.0 (classical key exchange).
 - [docs/QUANTUM.md](docs/QUANTUM.md): every use of cryptography in Warden and
   what a quantum computer would do to it.
 
