@@ -5,8 +5,7 @@ Every Warden release publishes, alongside the binaries:
 | File | What it is |
 | --- | --- |
 | `SHA256SUMS` | SHA-256 of every binary |
-| `SHA256SUMS.sig` | Sigstore (keyless) signature of `SHA256SUMS` |
-| `SHA256SUMS.pem` | the signing certificate (ties the signature to this repo's release workflow) |
+| `SHA256SUMS.sigstore.json` | Sigstore (keyless) signature bundle for `SHA256SUMS`: the signature, the certificate that ties it to this repo's release workflow, and the transparency-log proof (releases up to 0.7.0 have `SHA256SUMS.sig` + `SHA256SUMS.pem` instead) |
 | `warden.spdx.json` / `warden.cdx.json` | Software Bill of Materials (SPDX / CycloneDX) |
 
 Binaries also carry **SLSA build provenance** attestations recorded on GitHub.
@@ -40,12 +39,14 @@ Install [cosign](https://docs.sigstore.dev/cosign/installation/), then:
 
 ```bash
 cosign verify-blob \
-  --certificate SHA256SUMS.pem \
-  --signature SHA256SUMS.sig \
+  --bundle SHA256SUMS.sigstore.json \
   --certificate-identity-regexp '^https://github\.com/ForrestLasiter/warden/\.github/workflows/release\.yml@.*$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   SHA256SUMS
 ```
+
+For releases up to 0.7.0, use `--certificate SHA256SUMS.pem --signature
+SHA256SUMS.sig` in place of `--bundle SHA256SUMS.sigstore.json`.
 A `Verified OK` means the checksums file was signed by Warden's release workflow.
 Because it covers the checksums, verifying one binary's checksum then transitively
 proves that binary.

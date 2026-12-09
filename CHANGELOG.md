@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Release signing moved to cosign 3: `SHA256SUMS` is now signed with a single
+  Sigstore bundle, `SHA256SUMS.sigstore.json`, instead of `SHA256SUMS.sig` +
+  `SHA256SUMS.pem`. `scripts/verify-release.sh` and docs/VERIFY.md handle both.
+  The signature is verified in the workflow before anything is published, and
+  release rehearsals now sign and verify a throwaway file to catch toolchain
+  breakage before a tag is pushed.
+
 ### Fixed
 - Windows installer (`install.ps1`): on Windows PowerShell 5.1, the one built
   into Windows, it refused to install because it read the checksum file as

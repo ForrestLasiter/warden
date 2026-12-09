@@ -26,7 +26,18 @@ fi
 
 echo
 echo "== Signature =="
-if command -v cosign >/dev/null 2>&1 && [ -f SHA256SUMS.sig ] && [ -f SHA256SUMS.pem ]; then
+if ! command -v cosign >/dev/null 2>&1; then
+  echo "Skipped (cosign not installed)."
+  echo "Install cosign and re-run, or see docs/VERIFY.md."
+elif [ -f SHA256SUMS.sigstore.json ]; then
+  # Releases from 0.7.1 on: one Sigstore bundle.
+  cosign verify-blob \
+    --bundle SHA256SUMS.sigstore.json \
+    --certificate-identity-regexp '^https://github\.com/ForrestLasiter/warden/\.github/workflows/release\.yml@.*$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    SHA256SUMS && echo "Signature: OK"
+elif [ -f SHA256SUMS.sig ] && [ -f SHA256SUMS.pem ]; then
+  # Releases up to 0.7.0: separate signature and certificate.
   cosign verify-blob \
     --certificate SHA256SUMS.pem \
     --signature SHA256SUMS.sig \
@@ -34,6 +45,5 @@ if command -v cosign >/dev/null 2>&1 && [ -f SHA256SUMS.sig ] && [ -f SHA256SUMS
     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
     SHA256SUMS && echo "Signature: OK"
 else
-  echo "Skipped (cosign not installed or signature files missing)."
-  echo "Install cosign and re-run, or see docs/VERIFY.md."
+  echo "Skipped (no signature files found)."
 fi

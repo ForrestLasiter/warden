@@ -63,7 +63,7 @@ re-tagging.
 | `warden-linux-arm64` | `ubuntu-24.04-arm` |
 | `warden-macos-arm64` | `macos-latest` (Apple Silicon) |
 | `warden-macos-x64` | `macos-15-intel` |
-| `SHA256SUMS`, `SHA256SUMS.sig`, `SHA256SUMS.pem` | checksums + Sigstore keyless signature |
+| `SHA256SUMS`, `SHA256SUMS.sigstore.json` | checksums + Sigstore keyless signature bundle (up to 0.7.0: `.sig` + `.pem`) |
 | `warden.spdx.json`, `warden.cdx.json` | SBOMs |
 
 **Publishing is all-or-nothing.** Build jobs only upload workflow artifacts. A
