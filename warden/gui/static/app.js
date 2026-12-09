@@ -591,4 +591,28 @@ $("#quitBtn").addEventListener("click", () => {
 });
 
 /* ---------- boot ---------- */
+// Closing Warden's own window quits Warden. The page keeps one request open
+// to the server; when the window closes, that connection drops and Warden
+// quits a few seconds later (a reload reconnects in time, so it does not).
+async function stayConnected() {
+  let failures = 0;
+  while (failures < 5) {
+    try {
+      const r = await api("/api/alive", { method: "POST", body: "{}" });
+      if (r && r.watch === false) return;      // opened in a normal tab: nothing to do
+      failures = 0;
+    } catch (_) {
+      failures += 1;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+stayConnected();
+window.addEventListener("pagehide", () => {
+  try {
+    fetch("/api/closing", { method: "POST", keepalive: true, body: "{}",
+                            headers: { "X-Warden-Token": TOKEN, "Content-Type": "application/json" } });
+  } catch (_) { /* nothing to do: the page is going away */ }
+});
+
 (async function () { await loadStatus(); loadOverview(); })();

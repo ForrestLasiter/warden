@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import select
+import socket
 import threading
 import time
 import uuid
@@ -38,6 +40,7 @@ from ..models import FileResult, Severity
 from ..quarantine import Quarantine, QuarantineError
 from ..scanner import ScanLimits, Scanner
 from ..sweep import SystemSweep
+from . import window
 
 STATIC_DIR = Path(__file__).parent / "static"
 # The only files the dashboard serves, by name (index.html is served at "/").
@@ -56,6 +59,8 @@ _JOB_MIN_TIME_LIMIT = 10
 _JOB_MAX_FILES = 2_000_000         # files a single job may examine
 _MAX_JOB_RESULTS = 5000            # flagged/errored results kept per job
 _SOCKET_TIMEOUT = 30               # seconds an idle connection may hold a thread
+_CLOSE_GRACE = 6.0                 # seconds after the window closes before Warden quits
+_ALIVE_HOLD = 20.0                 # seconds the page's "still open" request is held
 # Valid history entry ids look like "20260927T080130123456Z_scan"; anything else
 # is rejected so a client can't build a path/glob that escapes the history dir.
 _HISTORY_ID_RE = re.compile(r"^[0-9]{8}T[0-9]+Z_(scan|sweep)$")
@@ -338,6 +343,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         if not self._host_ok():
             return self._send_json({"error": "forbidden host"}, 403)
+        LIFECYCLE.touch()
         path = urlparse(self.path).path
         if path in ("/", "/index.html"):
             return self._serve_index()
@@ -430,6 +436,12 @@ class Handler(BaseHTTPRequestHandler):
         if length > _MAX_BODY:
             return self._send_json({"error": "request too large"}, 413)
         body = self._parse_body(raw)
+
+        if path == "/api/closing":
+            return self._send_json({"ok": True, "quitting": LIFECYCLE.closing()})
+        if path == "/api/alive":
+            return self._alive()
+        LIFECYCLE.touch()
 
         if path == "/api/scan":
             target = body.get("path", "")
@@ -547,6 +559,21 @@ class Handler(BaseHTTPRequestHandler):
         except QuarantineError as exc:
             return self._send_json({"error": str(exc)}, 400)
 
+    def _alive(self) -> None:
+        """Held open while the page is open; see Lifecycle."""
+        if not LIFECYCLE.exit_on_close:
+            return self._send_json({"watch": False})
+        LIFECYCLE.watch_start()
+        gone = False
+        try:
+            gone = _client_gone(self.connection, _ALIVE_HOLD)
+        finally:
+            LIFECYCLE.watch_end(disconnected=gone)
+        if gone:
+            self.close_connection = True
+            return None
+        return self._send_json({"watch": True})
+
     def _shutdown(self) -> None:
         """Stop the dashboard server (running jobs are told to stop first)."""
         JOBS.cancel_all()
@@ -555,6 +582,92 @@ class Handler(BaseHTTPRequestHandler):
         # what's running this handler's server - so it must come from another
         # thread, after the response has gone out.
         threading.Thread(target=self.server.shutdown, daemon=True).start()
+
+
+class Lifecycle:
+    """Quit Warden when its app window is closed.
+
+    Each open page keeps one request to ``/api/alive`` pending at all times.
+    Closing the window drops that connection, which the server notices
+    reliably (a "goodbye" message sent while a page unloads is not reliably
+    delivered). When no page is connected any more, Warden waits a few seconds
+    - a reload reconnects well within that - and then quits. The page also
+    sends ``/api/closing`` as it unloads, which only starts the same wait.
+
+    Used only when Warden opened its own app window: with a plain browser tab,
+    or ``--no-open``, the dashboard keeps running until "Quit Warden", Ctrl+C
+    or closing the console.
+    """
+
+    def __init__(self, grace: float = _CLOSE_GRACE) -> None:
+        self.grace = grace
+        self.exit_on_close = False
+        self._server: ThreadingHTTPServer | None = None
+        self._timer: threading.Timer | None = None
+        self._lock = threading.Lock()
+        self._watchers = 0
+
+    def watch_start(self) -> None:
+        with self._lock:
+            self._watchers += 1
+        self.touch()
+
+    def watch_end(self, *, disconnected: bool) -> None:
+        with self._lock:
+            self._watchers = max(0, self._watchers - 1)
+            last = self._watchers == 0
+        if disconnected and last:
+            self.closing()
+
+    def attach(self, server: ThreadingHTTPServer, *, exit_on_close: bool) -> None:
+        with self._lock:
+            self._server = server
+            self.exit_on_close = exit_on_close
+
+    def touch(self) -> None:
+        """A page is (still) talking to us: cancel any pending quit."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+    def closing(self) -> bool:
+        """The page is going away. Returns True if a quit was scheduled."""
+        with self._lock:
+            if not self.exit_on_close or self._server is None:
+                return False
+            if self._timer is not None:
+                self._timer.cancel()
+            self._timer = threading.Timer(self.grace, self._quit)
+            self._timer.daemon = True
+            self._timer.start()
+            return True
+
+    def _quit(self) -> None:
+        with self._lock:
+            server, self._timer = self._server, None
+        if server is None:
+            return
+        audit.record("dashboard.window_closed", None)
+        JOBS.cancel_all()
+        server.shutdown()
+
+
+LIFECYCLE = Lifecycle()
+
+
+def _client_gone(conn: socket.socket, seconds: float) -> bool:
+    """Wait up to ``seconds``; True as soon as the client closes the connection."""
+    deadline = time.monotonic() + seconds
+    while (left := deadline - time.monotonic()) > 0:
+        try:
+            readable, _, _ = select.select([conn], [], [], min(0.5, left))
+            if readable:
+                # Readable with nothing to read = the other side hung up.
+                return conn.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+    return False
 
 
 def _path_exists(target: str) -> bool:
@@ -574,16 +687,26 @@ def check_bind_host(host: str) -> str:
     return host
 
 
-def serve(host: str = "127.0.0.1", port: int = 8787, open_browser: bool = True) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8787, open_browser: bool = True,
+          app_window: bool = True) -> None:
+    """Run the dashboard. With ``open_browser``, show it in its own app window
+    (``app_window``, if a suitable browser is installed - closing that window
+    quits Warden) or else in a tab of the default browser."""
     check_bind_host(host)
     Config.load().ensure_dirs()
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     url = f"http://{host}:{port}/"
+    in_window = bool(open_browser and app_window and window.open_app_window(url))
+    LIFECYCLE.attach(httpd, exit_on_close=in_window)
     print("=" * 60)
     print("  Warden is running.")
-    print(f"  Your browser should open to {url}")
-    print("  If it doesn't, copy that address into your browser.")
+    if in_window:
+        print("  The dashboard opened in its own window. Closing that window")
+        print("  quits Warden.")
+    else:
+        print(f"  Your browser should open to {url}")
+        print("  If it doesn't, copy that address into your browser.")
     print("")
     print("  This page works only on this computer - it is not on your")
     print("  network, and other devices cannot reach it.")
@@ -591,12 +714,14 @@ def serve(host: str = "127.0.0.1", port: int = 8787, open_browser: bool = True) 
     print("  To stop: click 'Quit Warden' in the page, close this window,")
     print("  or press Ctrl+C.")
     print("=" * 60)
-    if open_browser:
+    if open_browser and not in_window:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
-    audit.record("dashboard.start", None, address=f"{host}:{port}")
+    audit.record("dashboard.start", None, address=f"{host}:{port}",
+                 window="app" if in_window else ("browser" if open_browser else "none"))
     try:
         httpd.serve_forever()
-        audit.record("dashboard.stop", None, address=f"{host}:{port}", reason="quit from the page")
+        audit.record("dashboard.stop", None, address=f"{host}:{port}",
+                     reason="window closed" if LIFECYCLE.exit_on_close else "quit from the page")
         print("\nWarden has stopped. You can close this window.")
     except KeyboardInterrupt:
         print("\nShutting down.")

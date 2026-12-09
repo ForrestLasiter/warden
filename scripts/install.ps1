@@ -15,6 +15,7 @@
 #   -AllowUnverified   proceed even if checksums can't be fetched (NOT advised)
 #   -Rollback          switch back to the version that was installed before
 #   -Uninstall         remove Warden, its shortcuts, and PATH entry (data is kept)
+#                      (or: Settings > Apps > Installed apps > Warden > Uninstall)
 # When piped through `irm | iex` use environment variables instead, e.g.
 #   $env:WARDEN_NO_SHORTCUTS=1; irm <url> | iex
 #
@@ -63,6 +64,9 @@ if ($env:WARDEN_ROLLBACK)         { $Rollback = $true }
 if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Warden' }
 $exe = Join-Path $InstallDir 'warden.exe'
 $previous = Join-Path $InstallDir 'warden.previous.exe'
+$uninstaller = Join-Path $InstallDir 'uninstall.ps1'
+# Per-user "Installed apps" entry (no admin rights needed).
+$appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Warden'
 
 function Get-WardenVersion([string] $Path) {
     # "Warden 0.5.0" -> "0.5.0"; empty string if the binary won't run.
@@ -89,6 +93,9 @@ if ($Uninstall) {
         [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
         Write-Host "Removed $InstallDir from your PATH."
     }
+    if (Test-Path $appKey) { Remove-Item $appKey -Recurse -Force }
+    if (Test-Path $uninstaller) { Remove-Item $uninstaller -Force }
+    if ((Test-Path $InstallDir) -and -not (Get-ChildItem -Force $InstallDir)) { Remove-Item $InstallDir -Force }
     Write-Host "Removed Warden shortcuts. Your ~/.warden data was left untouched."
     return
 }
@@ -107,7 +114,9 @@ if ($Rollback) {
     } else {
         Move-Item -Force $previous $exe
     }
-    Write-Host "Rolled back. Warden is now version $(Get-WardenVersion $exe)."
+    $rolledTo = Get-WardenVersion $exe
+    if ($rolledTo -and (Test-Path $appKey)) { Set-ItemProperty -Path $appKey -Name DisplayVersion -Value $rolledTo }
+    Write-Host "Rolled back. Warden is now version $rolledTo."
     return
 }
 
@@ -199,6 +208,64 @@ if (-not $NoPath) {
     }
 }
 
+# --- register with Windows ("Settings > Apps > Installed apps") --------------
+# A small uninstaller lives next to warden.exe, so the Uninstall button works
+# even though this installer is usually run straight from the web.
+$uninstallScript = @"
+# Removes Warden (installed by install.ps1). Your data in ~/.warden is kept.
+`$ErrorActionPreference = 'Stop'
+`$dir = '$($InstallDir -replace "'", "''")'
+`$exe = Join-Path `$dir 'warden.exe'
+`$running = Get-Process -ErrorAction SilentlyContinue | Where-Object { `$_.Path -eq `$exe }
+if (`$running) {
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show('Warden is still running. Close it (Quit Warden) and try again.', 'Uninstall Warden') | Out-Null
+    exit 1
+}
+foreach (`$f in @('warden.exe', 'warden.previous.exe')) {
+    `$p = Join-Path `$dir `$f
+    if (Test-Path `$p) { Remove-Item `$p -Force }
+}
+foreach (`$p in @((Join-Path ([Environment]::GetFolderPath('Programs')) 'Warden.lnk'),
+                 (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Warden.lnk'))) {
+    if (Test-Path `$p) { Remove-Item `$p -Force }
+}
+`$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+`$newPath = ((`$userPath -split ';') | Where-Object { `$_ -and `$_ -ne `$dir }) -join ';'
+if (`$newPath -ne `$userPath) { [Environment]::SetEnvironmentVariable('Path', `$newPath, 'User') }
+`$key = '$appKey'
+if (Test-Path `$key) { Remove-Item `$key -Recurse -Force }
+Remove-Item -Force (Join-Path `$dir 'uninstall.ps1') -ErrorAction SilentlyContinue
+if ((Test-Path `$dir) -and -not (Get-ChildItem -Force `$dir)) { Remove-Item `$dir -Force }
+"@
+try {
+    Set-Content -Path $uninstaller -Value $uninstallScript -Encoding UTF8
+    $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$uninstaller`""
+    New-Item -Path $appKey -Force | Out-Null
+    $props = @{
+        DisplayName          = 'Warden'
+        DisplayVersion       = $newVersion
+        Publisher            = 'Warden open-source project'
+        DisplayIcon          = "$exe,0"
+        InstallLocation      = $InstallDir
+        UninstallString      = $uninstallCmd
+        QuietUninstallString = $uninstallCmd
+        URLInfoAbout         = "https://github.com/$repo"
+        HelpLink             = "https://github.com/$repo#readme"
+        InstallDate          = (Get-Date -Format 'yyyyMMdd')
+    }
+    foreach ($name in $props.Keys) {
+        New-ItemProperty -Path $appKey -Name $name -Value $props[$name] -PropertyType String -Force | Out-Null
+    }
+    $sizeKb = [int]((Get-Item $exe).Length / 1KB)
+    New-ItemProperty -Path $appKey -Name EstimatedSize -Value $sizeKb -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $appKey -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $appKey -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
+    Write-Host "Registered Warden in Settings > Apps > Installed apps."
+} catch {
+    Write-Warning "Could not register Warden with Windows: $($_.Exception.Message)"
+}
+
 if (-not $NoShortcuts) {
     function New-WardenShortcut([string] $LinkPath) {
         $shell = New-Object -ComObject WScript.Shell
@@ -207,8 +274,8 @@ if (-not $NoShortcuts) {
         $sc.Arguments = 'gui'
         $sc.WorkingDirectory = $InstallDir
         $sc.IconLocation = "$exe,0"
-        $sc.Description = 'Open the Warden malware scanner dashboard'
-        $sc.WindowStyle = 7          # start the console minimized (less scary)
+        $sc.Description = 'Open the Warden malware scanner'
+        $sc.WindowStyle = 7          # start the console minimized; the app opens in its own window
         $sc.Save()
     }
     try {

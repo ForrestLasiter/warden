@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-09
+
+Warden behaves like a Windows app.
+
+### Added
+- **Its own window.** The dashboard opens in an app window (no address bar or
+  tabs, its own taskbar icon) using Microsoft Edge, which every Windows 10/11
+  PC has, or Chrome, Chromium or Brave — on Linux and macOS too. **Closing the
+  window quits Warden**; a reload or a second window does not. Without such a
+  browser, or with `warden gui --browser-tab`, it opens in a normal tab as
+  before.
+- **Listed in Settings → Apps → Installed apps** on Windows, with version,
+  size, icon and a working **Uninstall** button (per user; no admin rights).
+  Uninstalling keeps your `~/.warden` data, like `install.ps1 -Uninstall`.
+
 ### Changed
 - Release signing moved to cosign 3: `SHA256SUMS` is now signed with a single
   Sigstore bundle, `SHA256SUMS.sigstore.json`, instead of `SHA256SUMS.sig` +
@@ -459,7 +474,8 @@ the CLI surface; new exit code `2` means "a file could not be fully scanned."
 - Accessible web dashboard (`warden gui`) — WCAG 2.1 AA, light/dark/system theme.
 - Standalone Windows/Linux/macOS binaries published to GitHub Releases via CI.
 
-[Unreleased]: https://github.com/ForrestLasiter/warden/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/ForrestLasiter/warden/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/ForrestLasiter/warden/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ForrestLasiter/warden/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ForrestLasiter/warden/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/ForrestLasiter/warden/compare/v0.5.0...v0.5.1

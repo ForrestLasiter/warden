@@ -160,6 +160,14 @@ dashboard (start scans, delete or restore quarantined files, shut it down).
   never on a client-supplied path.
 - Bounded: 1 MiB bodies, 2 concurrent jobs (race-free), 4 h / 2,000,000 files per
   job, cancellable, 30 s socket timeout, bounded job-result memory.
+- The app window is opened by starting a Chromium-based browser from a fixed
+  install location (on Linux, its command on `PATH`) without a shell; the only
+  argument built at run time is the dashboard's own loopback URL, and anything
+  else is refused. If none is found it falls back to the default browser.
+- Quit-on-close: each page holds one authenticated request (`/api/alive`, held
+  up to 20 s and then renewed); when the last one disconnects, Warden waits 6 s
+  and quits. A caller with the token could already quit Warden outright, so
+  this adds no new capability.
 
 *Residual risk:* **the token is not a defence against local malware.** Any
 process already running as you can reach `127.0.0.1` and, with enough effort,

@@ -7,7 +7,7 @@ EU's **EN 301 549**. This page is an honest account of how that was checked,
 what was found, and what has not been verified.
 
 - **Product:** Warden dashboard (`warden gui`) and command-line interface
-- **Version evaluated:** 0.7.0 (dashboard re-audited with the same tooling)
+- **Version evaluated:** 0.8.0 (dashboard re-audited with the same tooling)
 - **Evaluated:** October 2026; re-run December 2026
 - **Standard:** WCAG 2.1 A and AA (all 50 success criteria), plus the new A/AA
   criteria of WCAG 2.2
