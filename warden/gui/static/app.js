@@ -132,10 +132,12 @@ $$(".theme-btn").forEach((b) => b.addEventListener("click", () => applyTheme(b.d
 
 /* ---------- navigation ---------- */
 const navItems = $$(".nav-item");
+/* Only real page names, never inherited object properties ("#constructor"). */
+const isView = (key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(TITLES, key);
 const LOADERS = {};
 let currentView = "overview";
 function showView(key, opts = {}) {
-  if (!TITLES[key]) key = "overview";
+  if (!isView(key)) key = "overview";
   currentView = key;
   navItems.forEach((b) => {
     const on = b.dataset.view === key;
@@ -144,7 +146,8 @@ function showView(key, opts = {}) {
   $$(".view").forEach((v) => { v.hidden = v.id !== "panel-" + key; });
   $("#pageTitle").textContent = TITLES[key];
   document.title = `${TITLES[key]} — Warden`;
-  if (LOADERS[key]) LOADERS[key]();
+  const loader = Object.prototype.hasOwnProperty.call(LOADERS, key) ? LOADERS[key] : null;
+  if (typeof loader === "function") loader();
   // From the sidebar, focus stays on the sidebar button; a jump from inside a
   // page moves focus to the new page's heading (or the scan box).
   if (opts.focus === "input" && key === "scan") $("#scanPath").focus();
@@ -155,7 +158,7 @@ function showView(key, opts = {}) {
 navItems.forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
 window.addEventListener("hashchange", () => {
   const key = location.hash.slice(1);
-  if (TITLES[key] && key !== currentView) showView(key, { focus: "heading" });
+  if (isView(key) && key !== currentView) showView(key, { focus: "heading" });
 });
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-goto]");
@@ -1198,5 +1201,5 @@ window.addEventListener("pagehide", () => {
 (async function () {
   await loadStatus();
   const start = (location.hash || "").slice(1);
-  showView(TITLES[start] ? start : "overview", { focus: false });
+  showView(isView(start) ? start : "overview", { focus: false });
 })();

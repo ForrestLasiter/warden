@@ -1,6 +1,8 @@
 """Dashboard pages added in 0.9: Protection, Schedules, Detection rules,
 Settings, About/update check, and folder browsing. Each goes through the real
 HTTP handler, so the token / origin checks apply exactly as in use."""
+# The shared `srv` fixture is imported, then requested by name in each test.
+# ruff: noqa: F811
 from __future__ import annotations
 
 import base64
