@@ -168,9 +168,28 @@ reported incomplete rather than clean.
 
 ## Dashboard
 
-`warden gui` opens a local dashboard for scans, sweeps, history, and quarantine —
-with live progress, a **Cancel** button, and one-click isolation. No Electron, no
-dependencies beyond the Python standard library.
+`warden gui` — or the **Warden** icon on your Desktop / Start Menu — opens
+Warden's app. Everything the command line does, without typing commands:
+
+- **Overview** — one status at the top (protected / needs attention / threats
+  found) with **Quick scan**, your numbers, what to fix next, and recent scans.
+- **Scan** and **System sweep** — live progress, **Cancel**, one-click
+  quarantine; a **Browse…** folder chooser and one-click Home / Desktop /
+  Documents / Downloads.
+- **History** (open any saved report) and **Quarantine** (restore or delete).
+- **Protection** — every posture check with what to do about it, and the audit
+  trail's integrity.
+- **Schedules** — add or remove recurring scans, with a health check for each.
+- **Detection rules** — engines, signed rule packs (install, roll back,
+  remove) and the publishers you trust.
+- **Settings** — every setting, saved as you change it and recorded in the
+  audit trail.
+- **About** — version, and a **Check for updates** button that contacts GitHub
+  only when you click it.
+
+No Electron, no dependencies beyond the Python standard library. On Windows the
+shortcut starts Warden with **no console window**, and starting it again while
+it is open just brings up the open window.
 
 It opens in **its own app window** — no address bar or tabs, its own taskbar
 icon — using a Chromium-based browser that is already installed (Microsoft Edge
@@ -326,8 +345,10 @@ report. The same core powers the CLI, the sweep, the scheduler, and the dashboar
 
 ## Privacy
 
-**No telemetry, analytics, crash reports, update checks or accounts — there is no
-code for any of it.** By default Warden makes no network connections at all.
+**No telemetry, analytics, crash reports, automatic update checks or accounts —
+there is no code for any of it.** By default Warden makes no network connections
+at all. The dashboard's **Check for updates** button contacts GitHub only when
+you click it, and offline mode turns it off.
 
 What stays on your computer, in `~/.warden`:
 

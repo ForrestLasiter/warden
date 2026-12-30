@@ -25,6 +25,7 @@ import re
 import secrets
 import select
 import socket
+import sys
 import threading
 import time
 import uuid
@@ -40,7 +41,7 @@ from ..models import FileResult, Severity
 from ..quarantine import Quarantine, QuarantineError
 from ..scanner import ScanLimits, Scanner
 from ..sweep import SystemSweep
-from . import window
+from . import pages, window
 
 STATIC_DIR = Path(__file__).parent / "static"
 # The only files the dashboard serves, by name (index.html is served at "/").
@@ -63,8 +64,8 @@ _CLOSE_GRACE = 6.0                 # seconds after the window closes before Ward
 _ALIVE_HOLD = 20.0                 # seconds the page's "still open" request is held
 # Valid history entry ids look like "20260927T080130123456Z_scan"; anything else
 # is rejected so a client can't build a path/glob that escapes the history dir.
-_HISTORY_ID_RE = re.compile(r"^[0-9]{8}T[0-9]+Z_(scan|sweep)$")
-_JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+_HISTORY_ID_RE = re.compile(r"^[0-9]{8}T[0-9]+Z_(scan|sweep)\Z")
+_JOB_ID_RE = re.compile(r"^[0-9a-f]{12}\Z")
 
 _SECURITY_HEADERS = (
     # Only our own script/style/images; no inline script, no eval, no framing,
@@ -196,6 +197,7 @@ def _slim_report(report) -> dict:
 
 
 def _finish(job_id: str, report, **extra) -> None:
+    pages.invalidate()        # a finished scan changes the protection report
     status = "cancelled" if report.stopped == "cancelled" else "done"
     JOBS.update(job_id, status=status, report=_slim_report(report), **extra)
 
@@ -252,6 +254,30 @@ def _run_sweep_job(job_id: str, quick: bool, save: bool, online: bool = False,
         JOBS.update(job_id, status="error", error=str(exc))
 
 
+# Read-only pages (GET) and the actions they offer (POST), in warden/gui/pages.py.
+_PAGE_GETS = {
+    "/api/protection": pages.protection,
+    "/api/settings": pages.settings_get,
+    "/api/schedules": pages.schedules_get,
+    "/api/rules": pages.rules_get,
+    "/api/places": pages.places_get,
+    "/api/about": pages.about,
+}
+_PAGE_POSTS = {
+    "/api/settings": pages.settings_set,
+    "/api/schedules/add": pages.schedules_add,
+    "/api/schedules/remove": pages.schedules_remove,
+    "/api/rules/install": pages.rules_install,
+    "/api/rules/rollback": lambda body: pages.rules_pack_action(body, "rollback"),
+    "/api/rules/remove": lambda body: pages.rules_pack_action(body, "remove"),
+    "/api/rules/trust": pages.rules_trust,
+    "/api/rules/untrust": pages.rules_untrust,
+    "/api/browse": pages.browse,
+    "/api/update-check": lambda body: pages.update_check(),
+    "/api/protection/refresh": lambda body: pages.protection(fresh=True),
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Warden"
     sys_version = ""                # don't advertise the Python version
@@ -274,6 +300,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_page(self, call) -> None:
+        """Run one of the ``pages`` handlers; an unexpected failure is a 500
+        with a short message, never a traceback."""
+        try:
+            payload, status = call()
+        except Exception as exc:  # noqa: BLE001
+            payload, status = {"error": f"{type(exc).__name__}: {exc}"[:300]}, 500
+        self._send_json(payload, status)
 
     def _send_bytes(self, body: bytes, content_type: str, status: int = 200) -> None:
         self.send_response(status)
@@ -410,6 +445,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/quarantine":
             q_entries = Quarantine().list_entries()
             return self._send_json({"entries": [e.to_dict() for e in q_entries]})
+        page = _PAGE_GETS.get(path)
+        if page is not None:
+            return self._send_page(page)
         if path.startswith("/api/job/"):
             job_id = path[len("/api/job/"):]
             job = JOBS.get(job_id) if _JOB_ID_RE.match(job_id) else None
@@ -442,6 +480,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/alive":
             return self._alive()
         LIFECYCLE.touch()
+        # Any action may change the protection report (quarantine, settings,
+        # schedules, rule packs...), so the cached copy is dropped.
+        pages.invalidate()
 
         if path == "/api/scan":
             target = body.get("path", "")
@@ -493,6 +534,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._quarantine_delete(body)
         if path == "/api/shutdown":
             return self._shutdown()
+        action = _PAGE_POSTS.get(path)
+        if action is not None:
+            return self._send_page(lambda: action(body))
 
         self._send_json({"error": "not found"}, 404)
 
@@ -687,16 +731,61 @@ def check_bind_host(host: str) -> str:
     return host
 
 
+class DashboardServer(ThreadingHTTPServer):
+    """The dashboard's HTTP server. On Windows, SO_REUSEADDR would let a second
+    program bind the same port alongside Warden, so the port is claimed
+    exclusively there instead."""
+    daemon_threads = True
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def running_dashboard(host: str, port: int, timeout: float = 2.0) -> bool:
+    """Whether a Warden dashboard is already answering on ``host:port``. Only
+    the page itself is fetched - the same thing a browser on this computer
+    gets - so nothing is learned that the page doesn't already show."""
+    import http.client
+    try:
+        conn = http.client.HTTPConnection(host, port, timeout=timeout)
+        conn.request("GET", "/", headers={"Host": f"{host}:{port}"})
+        resp = conn.getresponse()
+        body = resp.read(256 * 1024)
+        conn.close()
+    except (OSError, http.client.HTTPException):
+        return False
+    return resp.status == 200 and b'<meta name="warden-token"' in body
+
+
+def _show(url: str, app_window: bool) -> bool:
+    """Open ``url`` in Warden's own window if possible, else a browser tab.
+    Returns True when it opened in an app window."""
+    if app_window and window.open_app_window(url):
+        return True
+    webbrowser.open(url)
+    return False
+
+
 def serve(host: str = "127.0.0.1", port: int = 8787, open_browser: bool = True,
           app_window: bool = True) -> None:
     """Run the dashboard. With ``open_browser``, show it in its own app window
     (``app_window``, if a suitable browser is installed - closing that window
-    quits Warden) or else in a tab of the default browser."""
+    quits Warden) or else in a tab of the default browser.
+
+    If Warden is already running on that port, the existing dashboard is shown
+    instead of starting a second copy."""
     check_bind_host(host)
     Config.load().ensure_dirs()
-    httpd = ThreadingHTTPServer((host, port), Handler)
-    httpd.daemon_threads = True
     url = f"http://{host}:{port}/"
+    if running_dashboard(host, port):
+        print(f"Warden is already running at {url} - showing it.")
+        if open_browser:
+            _show(url, app_window)
+        return
+    httpd = DashboardServer((host, port), Handler)
     in_window = bool(open_browser and app_window and window.open_app_window(url))
     LIFECYCLE.attach(httpd, exit_on_close=in_window)
     print("=" * 60)

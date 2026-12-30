@@ -40,7 +40,7 @@ _CRON_END = "# <<< WARDEN schedules <<<"
 # A schedule name becomes part of a Task Scheduler task path and a crontab
 # comment. Restrict it hard so it cannot traverse the task namespace
 # (\Warden\..\Startup\evil) or inject extra crontab lines via a newline.
-_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 # Characters that must never appear in a target path we hand to schtasks/cron.
 _BAD_TARGET_CHARS = ("\n", "\r", "\x00", '"')
 

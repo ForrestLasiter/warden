@@ -27,6 +27,8 @@ def run():
         page.goto(URL, wait_until="networkidle")
         page.click('[data-theme-choice="dark"]')
         page.wait_for_selector("#overviewStats .stat", timeout=15000)
+        # The protection checks arrive a moment after the numbers.
+        page.wait_for_function("!document.querySelector('#overviewAdvice').textContent.includes('Checking')", timeout=30000)
         page.wait_for_timeout(500)
         page.screenshot(path=str(OUT / "dashboard-dark.png"))
         print("wrote dashboard-dark.png")

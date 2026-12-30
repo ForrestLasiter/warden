@@ -199,6 +199,29 @@ with sync_playwright() as p:
             else:
                 page.keyboard.press("Escape")
 
+            # The management pages.
+            for view, ready in (("protection", "#protectionChecks .check-item"), ("schedules", "#scheduleList .empty, #scheduleList table"),
+                                ("rules", "#engineList .engine-list"), ("settings", "#settingsList .setting-row"),
+                                ("about", "#aboutFacts dt")):
+                page.click(f"#tab-{view}")
+                page.wait_for_selector(ready, timeout=30000)
+                run(view)
+            # The folder chooser dialog.
+            page.click("#tab-scan")
+            page.fill("#scanPath", str(samples))
+            page.click("#scanBrowse")
+            page.wait_for_selector("#browseList .browse-entry")
+            run("folder chooser")
+            if theme == "light" and vp_name == "desktop":
+                check("chooser: page behind is inert", page.evaluate("document.querySelector('.app').inert === true"))
+                check("chooser: focus starts on the first entry",
+                      page.evaluate("document.activeElement.classList.contains('browse-entry')"))
+                page.keyboard.press("Escape")
+                check("chooser: Escape closes and returns focus to Browse",
+                      page.evaluate("document.querySelector('#browseBackdrop').hidden && document.activeElement.id === 'scanBrowse'"))
+            else:
+                page.keyboard.press("Escape")
+
             # Same DOM changes the Quit button makes (without stopping the server).
             page.evaluate("document.querySelector('.app').hidden = true; document.querySelector('.skip-link').hidden = true; document.querySelector('#stoppedScreen').hidden = false; document.title = 'Warden has stopped'")
             run("stopped screen")
@@ -208,9 +231,9 @@ with sync_playwright() as p:
                 page.goto(URL)
                 page.set_viewport_size({"width": 320, "height": 800})
                 page.evaluate("t => applyTheme(t)", theme)
-                for tab in ("overview", "scan", "sweep", "history", "quarantine"):
+                for tab in ("overview", "scan", "sweep", "history", "quarantine", "protection", "schedules", "rules", "settings", "about"):
                     page.click(f"#tab-{tab}")
-                    page.wait_for_timeout(250)
+                    page.wait_for_timeout(400)
                     w = page.evaluate("document.documentElement.scrollWidth")
                     check(f"reflow 320px: {tab} ({theme})", w <= 320, f"scrollWidth={w}")
             ctx.close()
@@ -242,20 +265,19 @@ with sync_playwright() as p:
     check("keyboard: every focus stop has a visible >=2px outline", not invisible, "; ".join(invisible[:6]))
     check("keyboard: focus order (informational)", True, " > ".join(order[:22]))
 
-    # arrow keys in the tablist
-    page.focus("#tab-overview")
-    page.keyboard.press("ArrowDown")
-    check("tablist: ArrowDown moves and selects next tab",
-          page.evaluate("document.activeElement.id") == "tab-scan"
-          and page.evaluate("document.querySelector('#tab-scan').getAttribute('aria-selected')") == "true")
-    page.keyboard.press("End")
-    check("tablist: End jumps to last tab", page.evaluate("document.activeElement.id") == "tab-quarantine")
-    page.keyboard.press("Home")
-    check("tablist: Home jumps to first tab", page.evaluate("document.activeElement.id") == "tab-overview")
+    # sidebar navigation: Enter on a nav button shows its page and marks it current
+    page.focus("#tab-settings")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    check("nav: Enter shows the page and sets aria-current",
+          page.evaluate("document.querySelector('#tab-settings').getAttribute('aria-current')") == "page"
+          and page.evaluate("!document.querySelector('#panel-settings').hidden && document.querySelector('#panel-overview').hidden")
+          and page.evaluate("document.activeElement.id") == "tab-settings")
+    check("nav: only one item is current", page.evaluate("document.querySelectorAll('[aria-current=page]').length") == 1)
 
-    for tab in ("overview", "scan", "sweep", "history", "quarantine"):
+    for tab in ("overview", "scan", "sweep", "history", "quarantine", "protection", "schedules", "rules", "settings", "about"):
         page.click(f"#tab-{tab}")
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(600)
         small = page.evaluate("""() => Array.from(document.querySelectorAll('button, a[href], input, select'))
             .filter(e => e.offsetParent !== null)
             .map(e => { const r = e.getBoundingClientRect(); return {n: (e.id || e.textContent.trim().slice(0, 20) || e.tagName), w: Math.round(r.width), h: Math.round(r.height), inline: getComputedStyle(e).display === 'inline'}; })

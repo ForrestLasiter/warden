@@ -11,8 +11,9 @@ from a URL) all go through this module, which gives one place to enforce:
   * **Bounded responses**, so a hostile or broken server can't feed us an
     endless body.
 
-There is no telemetry, update check, or crash reporting anywhere in Warden, so
-this module has no code for any of those.
+There is no telemetry, automatic update check, or crash reporting anywhere in
+Warden, so this module has no code for any of those. (The dashboard's "Check for
+updates" button makes one request through here, only when clicked.)
 """
 
 from __future__ import annotations

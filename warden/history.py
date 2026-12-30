@@ -17,7 +17,7 @@ from . import audit
 from .config import Config
 from .models import ScanReport
 
-_SAFE_ID = re.compile(r"^[A-Za-z0-9_]{1,64}$")
+_SAFE_ID = re.compile(r"^[A-Za-z0-9_]{1,64}\Z")
 
 
 def _text(value: Any, default: str) -> str:

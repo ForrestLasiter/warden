@@ -220,7 +220,7 @@ product provides.
 ### B.6 GDPR / CCPA
 
 The Warden project collects and processes **no personal data**: no telemetry, no
-accounts, no update checks, no crash reports. There is no controller or
+accounts, no automatic update checks, no crash reports. There is no controller or
 processor relationship with its users, and no data to request or erase.
 
 On your side: the local records Warden writes include the OS user name, host

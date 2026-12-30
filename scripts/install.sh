@@ -216,10 +216,13 @@ if [ "$NO_SHORTCUTS" -eq 0 ]; then
 [Desktop Entry]
 Type=Application
 Name=Warden
-Comment=Open the Warden malware scanner dashboard
-Exec=$TARGET gui
-Terminal=true
-Categories=Security;Utility;
+Comment=Scan for malware and check this computer's protection
+Exec=env WARDEN_NO_CONSOLE=1 "$TARGET" gui
+Icon=security-high
+Terminal=false
+StartupNotify=true
+Categories=Security;Utility;System;
+Keywords=malware;virus;scan;antivirus;security;
 DESKTOP
     chmod +x "$apps/warden.desktop"
     if [ -d "$HOME/Desktop" ]; then

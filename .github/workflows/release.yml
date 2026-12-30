@@ -73,6 +73,21 @@ jobs:
         shell: bash
         run: pyinstaller packaging/warden.spec --distpath dist --workpath build/pyi --noconfirm
 
+      # The Desktop / Start Menu shortcuts run this tiny windowed launcher,
+      # which starts `warden.exe gui` with no console window. It is compiled
+      # with the C# compiler that ships with Windows (.NET Framework 4.x).
+      - name: Build the Windows launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:winexe /optimize+ /win32icon:assets\warden.ico `
+            /out:dist\warden-launcher.exe packaging\launcher\WardenLauncher.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # It must be a windowed (GUI-subsystem) program, or it would open a
+          # console window of its own.
+          python -c "import pefile,sys; pe=pefile.PE(r'dist\warden-launcher.exe'); sys.exit(0 if pe.OPTIONAL_HEADER.Subsystem == 2 else 'launcher is not a GUI program')"
+
       - name: Smoke-test the binary
         shell: bash
         run: |
@@ -116,12 +131,15 @@ jobs:
         run: |
           mkdir -p out
           cp "${{ matrix.bin }}" "out/${{ matrix.asset }}"
+          if [ -f dist/warden-launcher.exe ]; then
+            cp dist/warden-launcher.exe out/warden-launcher-windows-x64.exe
+          fi
 
       - name: Upload build artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.asset }}
-          path: out/${{ matrix.asset }}
+          path: out/
 
   # Publish - all or nothing. Nothing is attached to the release until EVERY
   # platform has built and passed its smoke test; then the binaries go up
@@ -219,10 +237,11 @@ jobs:
 
             | Platform | File |
             | --- | --- |
-            | Windows x64 | `warden-windows-x64.exe` |
+            | Windows x64 | `warden-windows-x64.exe` (+ `warden-launcher-windows-x64.exe`, what the Start Menu shortcut runs) |
             | Linux x64 | `warden-linux-x64` |
             | Linux ARM64 | `warden-linux-arm64` |
             | macOS (Apple Silicon) | `warden-macos-arm64` |
+            | macOS (Intel) | `warden-macos-x64` |
 
             **Verify your download** — `SHA256SUMS` covers every binary (the
             one-line installers check it automatically). The checksums file is

@@ -5,8 +5,10 @@ Run `warden privacy` at any time for this information about *your* installation
 
 ## The short version
 
-- **No telemetry.** Warden has no analytics, crash reporting, update checks,
-  accounts or "phone home" of any kind. There is no code for it.
+- **No telemetry.** Warden has no analytics, crash reporting, accounts or
+  "phone home" of any kind, and it never checks for updates by itself. There is
+  no code for it. (The dashboard's **Check for updates** button asks GitHub,
+  once, only when you click it — see below.)
 - **Nothing leaves your computer by default.** The only features that use the
   network are ones you turn on yourself.
 - **Scan history and quarantine records contain file paths.** They stay on your
@@ -58,6 +60,7 @@ Only these, and only when you ask:
 | Online hash reputation (keyless) | `--online`, `online_hash_lookup`, `warden lookup`, or the dashboard checkbox | The file's **SHA-1** | A DNS-over-HTTPS query via `cloudflare-dns.com` to Team Cymru's Malware Hash Registry — so Cloudflare's resolver and Team Cymru see the hash |
 | Online hash reputation (VirusTotal) | The above **and** a VirusTotal API key you stored | The file's **SHA-256**, with your API key | `www.virustotal.com` |
 | Rule pack from a URL | `warden rules install https://…` | An HTTPS request for that URL (and `<url>.sig`) | The server you named |
+| Check for updates | The **Check for updates** button on the dashboard's About page (never automatic; off in offline mode) | One HTTPS GET with the user agent `warden-scanner` — nothing about your files or settings | `api.github.com` (this project's public releases) |
 
 Never sent: file contents, file names, paths, your user name, your settings.
 

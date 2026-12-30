@@ -11,7 +11,10 @@ Every Warden release publishes, alongside the binaries:
 Binaries also carry **SLSA build provenance** attestations recorded on GitHub.
 
 Binaries: `warden-windows-x64.exe`, `warden-linux-x64`, `warden-linux-arm64`,
-`warden-macos-arm64` (Apple Silicon), `warden-macos-x64` (Intel).
+`warden-macos-arm64` (Apple Silicon), `warden-macos-x64` (Intel). From 0.9.0
+there is also `warden-launcher-windows-x64.exe`, the small windowed program the
+Windows shortcuts run (it starts `warden.exe gui` without a console window);
+it is listed in `SHA256SUMS` and verified the same way.
 
 > Warden's binaries are **not** Authenticode-signed or Apple-notarized (that
 > needs paid certificates). The checks below are how you establish that a
