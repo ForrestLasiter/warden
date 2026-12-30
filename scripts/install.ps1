@@ -40,6 +40,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = 'ForrestLasiter/warden'
 $asset = 'warden-windows-x64.exe'
+# Small windowed program the shortcuts run: starts Warden with no console window.
+$launcherAsset = 'warden-launcher-windows-x64.exe'
 
 # One Windows build is published (x64). Windows on ARM runs it through the
 # built-in x64 emulation; 32-bit Windows is not supported.
@@ -64,6 +66,7 @@ if ($env:WARDEN_ROLLBACK)         { $Rollback = $true }
 if (-not $InstallDir) { $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\Warden' }
 $exe = Join-Path $InstallDir 'warden.exe'
 $previous = Join-Path $InstallDir 'warden.previous.exe'
+$launcher = Join-Path $InstallDir 'warden-launcher.exe'
 $uninstaller = Join-Path $InstallDir 'uninstall.ps1'
 # Per-user "Installed apps" entry (no admin rights needed).
 $appKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Warden'
@@ -83,6 +86,7 @@ function Get-WardenVersion([string] $Path) {
 if ($Uninstall) {
     if (Test-Path $exe) { Remove-Item $exe -Force; Write-Host "Removed $exe" }
     if (Test-Path $previous) { Remove-Item $previous -Force }
+    if (Test-Path $launcher) { Remove-Item $launcher -Force }
     foreach ($p in @((Join-Path ([Environment]::GetFolderPath('Programs')) 'Warden.lnk'),
                      (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Warden.lnk'))) {
         if (Test-Path $p) { Remove-Item $p -Force }
@@ -208,6 +212,38 @@ if (-not $NoPath) {
     }
 }
 
+# --- launcher (what the shortcuts run) ---------------------------------------
+# Optional: releases before 0.9.0 have none, and the shortcuts then run
+# warden.exe directly. It is verified against the same SHA256SUMS.
+$haveLauncher = $false
+if (-not $NoShortcuts) {
+    $expectedLauncher = $null
+    if ($sums) {
+        $lline = ($sums -split "`n" | Where-Object { $_ -match [regex]::Escape($launcherAsset) } | Select-Object -First 1)
+        if ($lline) { $expectedLauncher = ($lline -split '\s+')[0].ToLower() }
+    }
+    if ($expectedLauncher) {
+        $ltmp = Join-Path ([System.IO.Path]::GetTempPath()) ([System.Guid]::NewGuid().ToString('N') + '.exe')
+        try {
+            Invoke-WebRequest -Uri "$base/$launcherAsset" -OutFile $ltmp -UseBasicParsing
+            $lactual = (Get-FileHash -Path $ltmp -Algorithm SHA256).Hash.ToLower()
+            if ($lactual -ne $expectedLauncher) {
+                Write-Warning "The launcher's checksum did not match; not installing it (shortcuts will run warden.exe directly)."
+            } else {
+                Move-Item -Force $ltmp $launcher
+                $haveLauncher = $true
+            }
+        } catch {
+            Write-Warning "Could not download the launcher ($($_.Exception.Message)); shortcuts will run warden.exe directly."
+        } finally {
+            Remove-Item $ltmp -Force -ErrorAction SilentlyContinue
+        }
+    } elseif (Test-Path $launcher) {
+        # An older release with no launcher: don't leave a mismatched one behind.
+        Remove-Item $launcher -Force -ErrorAction SilentlyContinue
+    }
+}
+
 # --- register with Windows ("Settings > Apps > Installed apps") --------------
 # A small uninstaller lives next to warden.exe, so the Uninstall button works
 # even though this installer is usually run straight from the web.
@@ -222,7 +258,7 @@ if (`$running) {
     [System.Windows.Forms.MessageBox]::Show('Warden is still running. Close it (Quit Warden) and try again.', 'Uninstall Warden') | Out-Null
     exit 1
 }
-foreach (`$f in @('warden.exe', 'warden.previous.exe')) {
+foreach (`$f in @('warden.exe', 'warden.previous.exe', 'warden-launcher.exe')) {
     `$p = Join-Path `$dir `$f
     if (Test-Path `$p) { Remove-Item `$p -Force }
 }
@@ -270,12 +306,18 @@ if (-not $NoShortcuts) {
     function New-WardenShortcut([string] $LinkPath) {
         $shell = New-Object -ComObject WScript.Shell
         $sc = $shell.CreateShortcut($LinkPath)
-        $sc.TargetPath = $exe
-        $sc.Arguments = 'gui'
+        if ($haveLauncher) {
+            $sc.TargetPath = $launcher   # no console window at all
+            $sc.Arguments = ''
+            $sc.WindowStyle = 1
+        } else {
+            $sc.TargetPath = $exe
+            $sc.Arguments = 'gui'
+            $sc.WindowStyle = 7          # start the console minimized; the app opens in its own window
+        }
         $sc.WorkingDirectory = $InstallDir
         $sc.IconLocation = "$exe,0"
-        $sc.Description = 'Open the Warden malware scanner'
-        $sc.WindowStyle = 7          # start the console minimized; the app opens in its own window
+        $sc.Description = 'Scan for malware and check this computer''s protection'
         $sc.Save()
     }
     try {

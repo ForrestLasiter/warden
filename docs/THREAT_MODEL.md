@@ -168,6 +168,27 @@ dashboard (start scans, delete or restore quarantined files, shut it down).
   up to 20 s and then renewed); when the last one disconnects, Warden waits 6 s
   and quits. A caller with the token could already quit Warden outright, so
   this adds no new capability.
+- The management pages (settings, schedules, rule packs) call the same code as
+  the CLI, behind the same token and origin checks: settings go through one
+  validation table shared with `warden config set` (only listed keys; the
+  VirusTotal key is never readable or settable from the page), schedules
+  through the scheduler's validators, rule packs through signature
+  verification against trusted keys — **the dashboard cannot install an
+  unsigned pack**, and trusting a key needs a confirmation. Every change is
+  recorded in the audit trail with `source: dashboard`.
+- Folder browsing (`/api/browse`) returns names and folder/file flags only,
+  never opens or reads a file, takes absolute paths only, and caps a listing
+  at 1,000 entries. A caller with the token learns which names exist in a
+  folder you can read — no more than the scan endpoint already reveals.
+- Single instance: a second launch fetches only the page at
+  `127.0.0.1:<port>` (what any local browser gets) to see whether Warden
+  already runs there, and if so shows that window instead of starting a
+  second server. On Windows the port is bound with `SO_EXCLUSIVEADDRUSE`, so
+  another program cannot share it.
+- The Windows launcher (`warden-launcher.exe`, what the shortcuts run) is a
+  ~30-line C# program built in CI from `packaging/launcher/`, checksummed in
+  `SHA256SUMS` like the main binary; it starts `warden.exe gui` from its own
+  folder with no console window and does nothing else.
 
 *Residual risk:* **the token is not a defence against local malware.** Any
 process already running as you can reach `127.0.0.1` and, with enough effort,
@@ -270,8 +291,11 @@ without a signature.
 
 *Threat:* data leaving the machine without consent.
 
-- No network use by default. **No telemetry, analytics, crash reporting, update
-  checks or accounts exist in the code.**
+- No network use by default. **No telemetry, analytics, crash reporting,
+  automatic update checks or accounts exist in the code.** The dashboard's
+  manual **Check for updates** makes one HTTPS GET to GitHub's public releases
+  API through the same module (refused in offline mode); the only link it ever
+  shows points at this repository's releases page, whatever the answer says.
 - All network access goes through one module (`warden/net.py`): HTTPS only,
   bounded responses, and a hard **offline mode** (`--offline`,
   `WARDEN_OFFLINE=1`, or `offline: true`) that fails before a socket opens.

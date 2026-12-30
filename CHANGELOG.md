@@ -6,6 +6,65 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
+A redesigned app: everything the command line can do, from the window.
+
+### Added
+- **Overview with one clear status** — "You're protected", "N items need
+  attention" or "Threats found" — a **Quick scan** button, clickable numbers,
+  the next things to fix (each with a button that goes to the page that fixes
+  it) and recent scans.
+- **Protection** page: every posture check (engines, signatures, rule packs,
+  post-quantum readiness, schedules, quarantine, network use, audit trail,
+  retention, secret storage) with what to do about it, plus the audit trail's
+  integrity and its latest entries.
+- **Schedules** page: add and remove recurring scans and sweeps, each with a
+  health check from the operating system's scheduler.
+- **Detection rules** page: the state of each engine, signed rule packs
+  (install from a file, roll back, remove) and trusted publishers (trust /
+  stop trusting). Unsigned packs cannot be installed from the dashboard.
+- **Settings** page: every setting, grouped and explained in plain language,
+  saved as you change it with the same validation as `warden config set`, and
+  recorded in the audit trail (`source: dashboard`).
+- **About** page with a **Check for updates** button: one request to GitHub's
+  public releases API, only when clicked, refused in offline mode. Warden still
+  never checks by itself.
+- **Browse…** folder chooser for scans, schedules and rule packs, and one-click
+  Home / Desktop / Documents / Downloads (found through Windows' Known Folders
+  and Linux's XDG user dirs, so OneDrive-redirected folders work). It lists
+  names only and never opens a file.
+- **History**: open any saved report.
+- A running-scan indicator in the top bar, counts in the sidebar (files in
+  quarantine, checks needing attention), and page links (`#settings`).
+
+### Changed
+- **No console window on Windows.** The Desktop and Start Menu shortcuts now
+  run `warden-launcher.exe`, a small windowed program (new release asset
+  `warden-launcher-windows-x64.exe`, built in CI from
+  `packaging/launcher/WardenLauncher.cs` and checksummed like the main binary)
+  that starts `warden.exe gui` with no console at all. The Linux menu entry no
+  longer opens a terminal either. If Warden can't start, it says why in a
+  message box instead of in a console nobody can see.
+- **One copy at a time.** Opening Warden while it is already open shows the
+  open window instead of failing because the port is taken. On Windows the port
+  is now claimed exclusively.
+- The sidebar is grouped (Protect / Results / Manage) and is a labelled
+  navigation with `aria-current`, replacing the tab list.
+- The settings table moved to `warden/settings.py`, shared by the CLI and the
+  dashboard.
+
+### Fixed
+- Schedule names, rule-pack names, key ids and report ids were checked with
+  patterns that also accepted one trailing newline (Python's `$`), so a schedule
+  named `nightly` followed by a newline could be registered and break its cron
+  line. All of them now match the whole string exactly. Found by the fuzz tests.
+
+### Accessibility
+- Re-audited: axe-core 4.14 on 19 views/states × 2 themes × 2 viewport sizes —
+  0 violations; keyboard, focus, dialog, reflow (320 px) and target-size checks
+  pass on all ten pages.
+
 ## [0.8.0] - 2026-12-09
 
 Warden behaves like a Windows app.
@@ -474,7 +533,8 @@ the CLI surface; new exit code `2` means "a file could not be fully scanned."
 - Accessible web dashboard (`warden gui`) — WCAG 2.1 AA, light/dark/system theme.
 - Standalone Windows/Linux/macOS binaries published to GitHub Releases via CI.
 
-[Unreleased]: https://github.com/ForrestLasiter/warden/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/ForrestLasiter/warden/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/ForrestLasiter/warden/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/ForrestLasiter/warden/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/ForrestLasiter/warden/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/ForrestLasiter/warden/compare/v0.5.1...v0.6.0

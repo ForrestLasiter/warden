@@ -84,7 +84,9 @@ TEXT_PAIRS = [
     ("text", "btn-hover", TEXT, "hovered button label"),
     ("text", "info-bg", TEXT, "notice"),
     ("text", "warn-bg", TEXT, "coverage notes / warning notice"),
-    ("text", "danger-bg", TEXT, "inline form error"),
+    ("text", "danger-bg", TEXT, "inline form error, threats hero"),
+    ("text", "success-bg", TEXT, "all-clear hero"),
+    ("text", "accent-subtle", TEXT, "running-scan pill"),
     ("muted", "bg", TEXT, "secondary text"),
     ("muted", "surface", TEXT, "secondary text on cards"),
     ("muted", "surface-2", TEXT, "secondary text on hover"),
@@ -99,6 +101,8 @@ TEXT_PAIRS = [
     ("warn", "warn-bg", TEXT, "Low / Medium badge"),
     ("danger", "danger-bg", TEXT, "High badge, error label"),
     ("warn", "surface", TEXT, "offline note"),
+    ("accent-text", "accent-subtle", TEXT, "nav counter, running-scan pill"),
+    ("muted", "warn-bg", TEXT, "hint text on the attention hero"),
 ]
 NON_TEXT_PAIRS = [
     ("control-border", "bg", NON_TEXT, "input / select boundary"),
@@ -113,6 +117,10 @@ NON_TEXT_PAIRS = [
     ("accent-solid", "sidebar", NON_TEXT, "pressed theme button vs sidebar"),
     ("danger-solid", "surface", NON_TEXT, "danger button vs card"),
     ("danger", "bg", NON_TEXT, "invalid-field border"),
+    ("success", "surface", NON_TEXT, "all-clear hero icon"),
+    ("warn", "surface", NON_TEXT, "attention hero icon"),
+    ("danger", "surface", NON_TEXT, "threats hero icon"),
+    ("control-border", "accent-subtle", NON_TEXT, "running-scan pill boundary"),
 ]
 
 
@@ -203,25 +211,35 @@ def test_aria_references_resolve():
                 assert target in BY_ID, f"<{tag}> {ref}={target!r} points nowhere"
 
 
-def test_tabs_are_wired_to_panels():
-    tabs = [a for t, a in DOC.elements if a.get("role") == "tab"]
-    assert len(tabs) == 5
-    assert [a["aria-selected"] for a in tabs].count("true") == 1
-    for tab in tabs:
-        panel = BY_ID[tab["aria-controls"]][1]
-        assert panel.get("role") == "tabpanel" and panel.get("aria-labelledby") == tab["id"]
-        assert tab["tabindex"] == ("0" if tab["aria-selected"] == "true" else "-1")   # roving tabindex
-    tablist = next(a for _, a in DOC.elements if a.get("role") == "tablist")
-    assert tablist.get("aria-label")
+def test_navigation_is_wired_to_views():
+    """The sidebar is a labelled <nav> of buttons; exactly one carries
+    aria-current="page", and each controls a view that exists."""
+    navs = [a for t, a in DOC.elements if t == "nav"]
+    assert len(navs) == 1 and navs[0].get("aria-label")
+    items = [a for t, a in DOC.elements if t == "button" and "nav-item" in a.get("class", "").split()]
+    assert len(items) == 10
+    assert [a.get("aria-current") for a in items].count("page") == 1
+    for item in items:
+        assert item["id"] == "tab-" + item["data-view"]
+        tag, panel = BY_ID[item["aria-controls"]]
+        assert tag == "section" and panel["id"] == "panel-" + item["data-view"]
+        assert panel.get("aria-labelledby") == item["id"]
+    # Each group of links is a list named by its visible group heading.
+    for t, a in DOC.elements:
+        if t == "ul" and "nav-list" in a.get("class", ""):
+            assert BY_ID[a["aria-labelledby"]][0] == "h2"
 
 
 def test_dialog_and_live_regions():
-    dialog = next(a for _, a in DOC.elements if a.get("role") == "dialog")
-    assert dialog.get("aria-modal") == "true" and dialog.get("aria-labelledby") and dialog.get("aria-describedby")
+    dialogs = [a for _, a in DOC.elements if a.get("role") == "dialog"]
+    assert len(dialogs) == 2
+    for dialog in dialogs:
+        assert dialog.get("aria-modal") == "true" and dialog.get("aria-labelledby") and dialog.get("aria-describedby")
     # Live regions are small and deliberate. A big results container must never
     # be one: a screen reader would read out every row that gets inserted.
     live = sorted(a.get("id", "?") for _, a in DOC.elements if "aria-live" in a or a.get("role") in ("status", "alert"))
-    assert live == ["notices", "scanError", "srStatus", "sweepError", "toast"]
+    assert live == ["browseError", "notices", "rulesError", "scanError", "scheduleError", "settingsError",
+                    "srStatus", "sweepError", "toast", "trustError", "updateResult"]
 
 
 def test_decorative_svgs_are_hidden_and_buttons_have_names():

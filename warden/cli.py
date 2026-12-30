@@ -842,12 +842,18 @@ def gui(
     browser_tab: bool = typer.Option(False, "--browser-tab",
                                      help="Open in a normal browser tab instead of Warden's own window."),
 ):
-    """Launch the dashboard (scan, sweep, history, quarantine) in its own window."""
+    """Open Warden's app: scan, sweep, protection, schedules, rules, settings."""
     from .gui import serve
+    from .gui.window import console_hidden, show_error
     try:
         serve(port=port, open_browser=not no_open, app_window=not browser_tab)
     except OSError as exc:
         console.print(f"[red]Could not start dashboard on port {port}:[/] {exc}")
+        if console_hidden():
+            show_error("Warden could not start",
+                       f"Warden could not open its dashboard on port {port}:\n{exc}\n\n"
+                       f"Another program may be using that port. Close it and try again, or run "
+                       f"'warden gui --port <another number>' in a terminal.")
         raise typer.Exit(1)
 
 
@@ -1340,21 +1346,9 @@ def schedule_remove(name: str = typer.Argument(..., help="Schedule name to remov
 
 
 # -- config subcommands --------------------------------------------------
-# name -> (type, help)
-_CONFIG_FIELDS = {
-    "online_hash_lookup": (bool, "Enable online hash reputation by default."),
-    "offline": (bool, "Hard switch: never use the network (overrides online lookups)."),
-    "use_clamav": (bool, "Use ClamAV if its binaries are on PATH."),
-    "follow_symlinks": (bool, "Follow symlinks when walking folders."),
-    "scan_archives": (bool, "Look inside zip/tar/gzip archives (bounded)."),
-    "check_signatures": (bool, "Ask the OS for the publisher signature of flagged executables."),
-    "quarantine_encryption": (bool, "Seal newly quarantined files with AES-256-GCM (key in the OS secret store)."),
-    "quarantine_retention_days": (int, "Age in days used by 'quarantine purge --expired' (0 = keep until deleted)."),
-    "history_retention_days": (int, "Automatically delete saved reports older than this many days (0 = keep)."),
-    "require_pq_signatures": (bool, "Accept only post-quantum hybrid (Ed25519 + ML-DSA-65) rule-pack signatures."),
-    "audit_log": (bool, "Keep the append-only audit trail of actions (see 'warden audit')."),
-    "max_scan_bytes": (int, "Max file size (bytes) for deep content scanning."),
-}
+# The settings table lives in warden/settings.py (shared with the dashboard).
+from .settings import FIELDS as _CONFIG_FIELDS  # noqa: E402
+
 # The VirusTotal key is managed separately via `set-vt-key` (OS secret store).
 _SECRET_FIELDS: set[str] = set()
 
@@ -1375,13 +1369,6 @@ def _resolve_vt_key() -> tuple[str, str]:
     return "", "not set"
 
 
-def _parse_bool(value: str) -> bool:
-    v = value.strip().lower()
-    if v in ("1", "true", "yes", "on", "y"):
-        return True
-    if v in ("0", "false", "no", "off", "n"):
-        return False
-    raise ValueError(f"expected true/false, got {value!r}")
 
 
 def _mask(value: str) -> str:
@@ -1430,22 +1417,13 @@ def config_set(
     if key not in _CONFIG_FIELDS:
         console.print(f"[red]Unknown setting[/] '{key}'. Options: {', '.join(_CONFIG_FIELDS)}")
         raise typer.Exit(2)
-    typ = _CONFIG_FIELDS[key][0]
-    cfg = Config.load()
+    from . import settings as _settings
     try:
-        coerced = _parse_bool(value) if typ is bool else typ(value)
-    except (ValueError, TypeError) as exc:
-        console.print(f"[red]Invalid value for {key}:[/] {exc}")
+        coerced = _settings.coerce(key, value)
+        saved, _previous = _settings.apply(key, value)   # validates, saves, records in the audit trail
+    except _settings.SettingError as exc:
+        console.print(f"[red]{_esc(exc)}[/]")
         raise typer.Exit(2)
-    previous = getattr(cfg, key)
-    # Record a change that switches the audit trail off while it is still on.
-    if key == "audit_log" and previous and not coerced:
-        audit.record("config.set", cfg, setting=key, value=False, previous=True)
-    setattr(cfg, key, coerced)
-    cfg.save()
-    saved = getattr(Config.load(), key)     # what actually took effect (values are clamped)
-    if key != "audit_log" or saved:
-        audit.record("config.set", Config.load(), setting=key, value=saved, previous=previous)
     shown = _mask(str(saved)) if key in _SECRET_FIELDS else str(saved)
     console.print(f"[green]Set[/] {key} = {shown}")
     if saved != coerced:
@@ -1534,7 +1512,7 @@ def privacy_report(cfg: Config) -> dict:
     if cfg.online_hash_lookup and not offline:
         provider = OnlineReputation(cfg).provider
     return {
-        "telemetry": "none - Warden has no analytics, crash reporting, update checks or accounts",
+        "telemetry": "none - Warden has no analytics, crash reporting, automatic update checks or accounts",
         "network": {
             "offline_mode": offline,
             "online_hash_lookup_enabled": bool(cfg.online_hash_lookup) and not offline,
@@ -1610,7 +1588,7 @@ def privacy(
     grid = Table.grid(padding=(0, 2))
     grid.add_column(no_wrap=True, style="bold")
     grid.add_column(overflow="fold")
-    grid.add_row("Telemetry", "[green]None.[/] No analytics, crash reports, update checks or accounts.")
+    grid.add_row("Telemetry", "[green]None.[/] No analytics, crash reports, automatic update checks or accounts.")
     if n["offline_mode"]:
         net_line = "[green]Offline mode is ON[/] - Warden cannot use the network at all."
     elif n["online_hash_lookup_enabled"]:

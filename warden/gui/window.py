@@ -86,3 +86,44 @@ def open_app_window(url: str) -> bool:
     except OSError:
         return False
     return True
+
+
+def console_hidden() -> bool:
+    """True when Warden was started with no visible console: the Windows
+    launcher and the Linux menu entry set WARDEN_NO_CONSOLE=1."""
+    return os.environ.get("WARDEN_NO_CONSOLE") == "1"
+
+
+def show_error(title: str, message: str) -> bool:
+    """Show a desktop error dialog. Used for start-up failures when there is no
+    console to print to. Returns False if no dialog could be shown."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, title, 0x10 | 0x40000)  # MB_ICONERROR | MB_TOPMOST
+            return True
+        except (OSError, AttributeError):
+            return False
+    if sys.platform == "darwin":
+        script = f"display alert {json_str(title)} message {json_str(message)} as critical"
+        try:
+            subprocess.run(["/usr/bin/osascript", "-e", script], check=False, timeout=600)  # nosec B603
+            return True
+        except (OSError, subprocess.SubprocessError):
+            return False
+    for tool, args in (("zenity", ["--error", f"--title={title}", f"--text={message}", "--no-markup"]),
+                       ("kdialog", ["--title", title, "--error", message])):
+        path = shutil.which(tool)
+        if path:
+            try:
+                subprocess.run([path, *args], check=False, timeout=600)  # nosec B603
+                return True
+            except (OSError, subprocess.SubprocessError):
+                continue
+    return False
+
+
+def json_str(text: str) -> str:
+    """An AppleScript string literal (JSON escaping is a safe subset)."""
+    import json
+    return json.dumps(text)

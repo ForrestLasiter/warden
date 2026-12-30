@@ -7,7 +7,7 @@ EU's **EN 301 549**. This page is an honest account of how that was checked,
 what was found, and what has not been verified.
 
 - **Product:** Warden dashboard (`warden gui`) and command-line interface
-- **Version evaluated:** 0.8.0 (dashboard re-audited with the same tooling)
+- **Version evaluated:** 0.9.0 (redesigned dashboard: ten pages and a folder chooser, re-audited with the same tooling)
 - **Evaluated:** October 2026; re-run December 2026
 - **Standard:** WCAG 2.1 A and AA (all 50 success criteria), plus the new A/AA
   criteria of WCAG 2.2
@@ -21,8 +21,8 @@ technology day to day. Specifically:
 
 | Done | Not done |
 | --- | --- |
-| axe-core 4.13 in Chromium against **13 views/states × 2 themes × 2 viewport sizes** (52 runs): 0 violations | Manual testing with NVDA, JAWS, VoiceOver, TalkBack or Narrator by a person |
-| Scripted keyboard walk: tab order, visible focus on every stop, tab-list arrow keys, dialog focus trap / Escape / focus return | Testing with speech input, switch access, or screen magnifiers |
+| axe-core 4.14 in Chromium against **19 views/states × 2 themes × 2 viewport sizes** (76 runs): 0 violations | Manual testing with NVDA, JAWS, VoiceOver, TalkBack or Narrator by a person |
+| Scripted keyboard walk: tab order, visible focus on every stop, sidebar navigation (`aria-current`), dialog focus trap / Escape / focus return for the confirm dialog and the folder chooser; reflow at 320 px and 24 px target size on all ten pages | Testing with speech input, switch access, or screen magnifiers |
 | Scripted checks: reflow at 320 CSS px, target size, text-spacing overrides, control-boundary contrast | Usability testing with disabled users |
 | Every colour pair recomputed from the stylesheet for both themes (in CI on every change) | Third-party audit or certification |
 | Review of each success criterion against the code | Browsers other than Chromium for the automated run |
@@ -56,7 +56,7 @@ lighter self-check. A proper audit found real failures, all fixed in 0.6.0:
 | --- | --- | --- | --- |
 | 1.1.1 Non-text Content | A | Supports | All icons are decorative and hidden from assistive technology; every control has a text name |
 | 1.2.1 – 1.2.5 Time-based media | A/AA | Not applicable | No audio or video |
-| 1.3.1 Info and Relationships | A | Supports | Landmarks, headings, labelled fields, table captions and header scopes, tab list / tab panels, definition lists |
+| 1.3.1 Info and Relationships | A | Supports | Landmarks, headings, labelled fields and fieldsets, table captions and header scopes, a labelled navigation with grouped, headed lists, definition lists |
 | 1.3.2 Meaningful Sequence | A | Supports | DOM order matches visual order |
 | 1.3.3 Sensory Characteristics | A | Supports | No instruction relies on shape, colour or position |
 | 1.3.4 Orientation | AA | Supports | Works in portrait and landscape |
@@ -85,7 +85,7 @@ lighter self-check. A proper audit found real failures, all fixed in 0.6.0:
 | 2.4.2 Page Titled | A | Supports | The title names the current section |
 | 2.4.3 Focus Order | A | Supports | Logical order; focus moves to the result summary after a scan and back to the opener after a dialog |
 | 2.4.4 Link Purpose (In Context) | A | Supports | Links that open a new tab say so |
-| 2.4.5 Multiple Ways | AA | Supports | Every section is one step from the persistent navigation; Scan and Sweep are also reachable from Overview. (The dashboard is one page with five views.) |
+| 2.4.5 Multiple Ways | AA | Supports | Every page is one step from the persistent sidebar; Overview also links to Scan, Sweep, History, Quarantine, Protection and the page that fixes each recommendation. (The dashboard is one document with ten pages.) |
 | 2.4.6 Headings and Labels | AA | Supports | |
 | 2.4.7 Focus Visible | AA | Supports | 2 px outline on every focus stop, never suppressed for keyboard users |
 | 2.5.1 Pointer Gestures | A | Supports | Single clicks only |
@@ -113,7 +113,7 @@ lighter self-check. A proper audit found real failures, all fixed in 0.6.0:
 | Criterion | Level | Result | Notes |
 | --- | --- | --- | --- |
 | 4.1.1 Parsing | A | Supports | Unique IDs, valid nesting (criterion removed in WCAG 2.2) |
-| 4.1.2 Name, Role, Value | A | Supports | Native controls or complete ARIA patterns (tabs, dialog) |
+| 4.1.2 Name, Role, Value | A | Supports | Native controls or complete ARIA patterns (navigation with `aria-current`, modal dialogs) |
 | 4.1.3 Status Messages | AA | Supports | Results, progress and errors are announced without moving focus unexpectedly |
 
 ### WCAG 2.2 additions (beyond the 2.1 AA target)
