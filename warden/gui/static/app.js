@@ -134,7 +134,9 @@ $$(".theme-btn").forEach((b) => b.addEventListener("click", () => applyTheme(b.d
 const navItems = $$(".nav-item");
 /* Only real page names, never inherited object properties ("#constructor"). */
 const isView = (key) => typeof key === "string" && Object.prototype.hasOwnProperty.call(TITLES, key);
-const LOADERS = {};
+/* A Map, not an object: page names come from the address bar, and a Map has no
+   inherited keys ("constructor", "__proto__") to dispatch to. */
+const LOADERS = new Map();
 let currentView = "overview";
 function showView(key, opts = {}) {
   if (!isView(key)) key = "overview";
@@ -146,7 +148,7 @@ function showView(key, opts = {}) {
   $$(".view").forEach((v) => { v.hidden = v.id !== "panel-" + key; });
   $("#pageTitle").textContent = TITLES[key];
   document.title = `${TITLES[key]} — Warden`;
-  const loader = Object.prototype.hasOwnProperty.call(LOADERS, key) ? LOADERS[key] : null;
+  const loader = LOADERS.get(key);
   if (typeof loader === "function") loader();
   // From the sidebar, focus stays on the sidebar button; a jump from inside a
   // page moves focus to the new page's heading (or the scan box).
@@ -332,7 +334,7 @@ function drawHero(last, attention) {
       renderHero("ok", "Latest scan was clean", `${last.kind === "sweep" ? "System sweep" : "Scan"} of ${last.root}, ${relTime(last.when)}. Checking the rest of your protection…`);
     }
 }
-LOADERS.overview = loadOverview;
+LOADERS.set("overview", loadOverview);
 $("#heroQuick").addEventListener("click", () => {
   showView("sweep", { focus: false });
   $("#sweepQuick").checked = true;
@@ -628,7 +630,7 @@ async function loadScanPlaces() {
     }, icon("folder"), p.name)));
   } catch (_) { /* optional */ }
 }
-LOADERS.scan = loadScanPlaces;
+LOADERS.set("scan", loadScanPlaces);
 
 /* ---------- history ---------- */
 async function loadHistory() {
@@ -650,7 +652,7 @@ async function loadHistory() {
     box.append(tableRegion(table, "Scan history table"));
   } catch (err) { loadError(box, "history", err); }
 }
-LOADERS.history = loadHistory;
+LOADERS.set("history", loadHistory);
 
 let reportOpener = null;
 async function openReport(entry) {
@@ -700,7 +702,7 @@ async function loadQuarantine() {
     box.append(tableRegion(table, "Quarantined files table"));
   } catch (err) { loadError(box, "quarantine", err); }
 }
-LOADERS.quarantine = loadQuarantine;
+LOADERS.set("quarantine", loadQuarantine);
 
 /* Restore re-scans first. If the file is still detected, the server answers 409
    and we ask - restoring live malware should never be a single mis-click. */
@@ -774,7 +776,7 @@ async function loadProtectionView(force) {
     }
   } catch (err) { loadError(box, "protection checks", err); }
 }
-LOADERS.protection = () => loadProtectionView(false);
+LOADERS.set("protection", () => loadProtectionView(false));
 $("#protectionRefresh").addEventListener("click", async () => {
   await loadProtectionView(true);
   toast("Protection checks updated", "success");
@@ -805,7 +807,7 @@ async function loadSchedules() {
     box.append(tableRegion(table, "Scheduled scans table"));
   } catch (err) { loadError(box, "schedules", err); }
 }
-LOADERS.schedules = loadSchedules;
+LOADERS.set("schedules", loadSchedules);
 function syncScheduleForm() {
   const scan = $("#schedKind").value === "scan";
   $("#schedTargetField").hidden = !scan;
@@ -892,7 +894,7 @@ async function loadRules() {
     }
   } catch (err) { loadError(engines, "detection rules", err); }
 }
-LOADERS.rules = loadRules;
+LOADERS.set("rules", loadRules);
 function packAction(action, name) {
   const remove = action === "remove";
   openConfirm({
@@ -975,7 +977,7 @@ async function loadSettings() {
     box.append(el("p", { class: "muted small" }, "Your data (history, quarantine, settings) is in ", el("code", { text: data.data_dir }), "."));
   } catch (err) { loadError(box, "settings", err); }
 }
-LOADERS.settings = loadSettings;
+LOADERS.set("settings", loadSettings);
 function settingRow(s) {
   const id = "set-" + s.key, hint = id + "-hint";
   const row = el("div", { class: "setting-row" });
@@ -1040,7 +1042,7 @@ async function loadAbout() {
     if (a.offline && !$("#updateResult").textContent) $("#updateResult").textContent = "Offline mode is on, so update checks are turned off.";
   } catch (err) { loadError(facts, "details", err); }
 }
-LOADERS.about = loadAbout;
+LOADERS.set("about", loadAbout);
 $("#updateCheck").addEventListener("click", async () => {
   const btn = $("#updateCheck"), out = $("#updateResult");
   btn.disabled = true; out.textContent = "Checking GitHub…";
